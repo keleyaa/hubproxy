@@ -71,11 +71,29 @@ func TestFrontendDisabledRoutesReturnNotFound(t *testing.T) {
 enableFrontend = false
 `)
 
-	for _, path := range []string{"/", "/images", "/search", "/favicon.ico"} {
+	for _, path := range []string{"/", "/images", "/search", "/favicon.ico", "/hubproxy-logo.svg"} {
 		w := performRequest(router, http.MethodGet, path, "")
 		if w.Code != http.StatusNotFound {
 			t.Fatalf("%s status = %d, want 404", path, w.Code)
 		}
+	}
+}
+
+func TestFrontendLogoServesSVGWhenEnabled(t *testing.T) {
+	router := newTestRouter(t, `
+[server]
+enableFrontend = true
+`)
+
+	w := performRequest(router, http.MethodGet, "/hubproxy-logo.svg?v=2", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", w.Code, w.Body.String())
+	}
+	if got := w.Header().Get("Content-Type"); !strings.HasPrefix(got, "image/svg+xml") {
+		t.Fatalf("content-type = %q, want image/svg+xml", got)
+	}
+	if !strings.Contains(w.Body.String(), "hubproxy-logo-title") {
+		t.Fatalf("logo SVG title missing: %s", w.Body.String())
 	}
 }
 

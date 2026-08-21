@@ -33,6 +33,7 @@ func init() {
 	for ext, typ := range map[string]string{
 		".js":    "application/javascript; charset=utf-8",
 		".mjs":   "application/javascript; charset=utf-8",
+		".svg":   "image/svg+xml",
 		".woff":  "font/woff",
 		".woff2": "font/woff2",
 		".map":   "application/json",
@@ -69,6 +70,7 @@ func registerFrontendRoutes(router *gin.Engine, enabled bool) {
 		router.GET("/search", notFound)
 		router.GET("/assets/*filepath", notFound)
 		router.GET("/favicon.ico", notFound)
+		router.GET("/hubproxy-logo.svg", notFound)
 		return
 	}
 
@@ -77,6 +79,9 @@ func registerFrontendRoutes(router *gin.Engine, enabled bool) {
 	router.GET("/search", serveSPA)
 	router.GET("/favicon.ico", func(c *gin.Context) {
 		serveEmbedFile(c, "dist/favicon.ico")
+	})
+	router.GET("/hubproxy-logo.svg", func(c *gin.Context) {
+		serveEmbedFile(c, "dist/hubproxy-logo.svg")
 	})
 	router.GET("/assets/*filepath", func(c *gin.Context) {
 		filepath := strings.TrimPrefix(c.Param("filepath"), "/")
@@ -90,7 +95,10 @@ func registerFrontendRoutes(router *gin.Engine, enabled bool) {
 
 func buildRouter(cfg *config.AppConfig) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
-	router := gin.Default()
+	router := gin.New()
+	router.Use(gin.LoggerWithConfig(gin.LoggerConfig{
+		SkipPaths: []string{"/ready"},
+	}))
 	if err := utils.ConfigureTrustedProxies(router); err != nil {
 		panic(fmt.Sprintf("配置可信反向代理失败: %v", err))
 	}
