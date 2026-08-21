@@ -1,5 +1,8 @@
 name: ghcr镜像构建
 on:
+  push:
+    tags:
+      - 'v*'
   workflow_dispatch:
     inputs:
       version:
@@ -11,7 +14,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
       packages: write
     steps:
       - name: Checkout repository
@@ -35,27 +38,29 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
           
-      - name: Set version from input
+      - name: Resolve image version
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+          REF_VERSION: ${{ github.ref_name }}
         run: |
-          VERSION=${{ github.event.inputs.version }}
-          if [[ $VERSION == v* ]]; then
-            VERSION=${VERSION:1}
+          VERSION="${INPUT_VERSION:-$REF_VERSION}"
+          if [[ -z "$VERSION" ]]; then
+            echo "::error::版本号为空；请传入 workflow_dispatch.version 或推送 v* tag"
+            exit 1
           fi
+          VERSION="${VERSION#v}"
           echo "VERSION=$VERSION" >> $GITHUB_ENV
 
       - name: Convert repository name to lowercase
         run: |
-          # 将 github.repository 整体转换为小写
-          REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+          REPO_LOWER=$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
           echo "REPO_LOWER=$REPO_LOWER" >> $GITHUB_ENV
 
       - name: Build and push Docker image
         run: |
           docker buildx build --push \
             --platform linux/amd64,linux/arm64 \
-            --tag ghcr.io/${{ env.REPO_LOWER }}:${{ env.VERSION }} \
-            --tag ghcr.io/${{ env.REPO_LOWER }}:latest \
-            --build-arg VERSION=${{ env.VERSION }} \
+            --tag "ghcr.io/${REPO_LOWER}:${VERSION}" \
+            --tag "ghcr.io/${REPO_LOWER}:latest" \
+            --build-arg "VERSION=${VERSION}" \
             -f Dockerfile .
-        env:
-          GHCR_PUBLIC: true
