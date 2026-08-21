@@ -105,7 +105,7 @@ onMounted(() => {
 
     <footer class="flex justify-center pb-10 pt-2">
       <a
-        href="https://github.com/sky22333/hubproxy"
+        href="https://github.com/keleyaa/hubproxy"
         target="_blank"
         rel="noopener noreferrer"
         aria-label="GitHub"

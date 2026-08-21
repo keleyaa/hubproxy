@@ -22,6 +22,8 @@
 
 HubProxy 是一个 Go 单二进制服务，统一处理三类常见的受限网络请求：Docker Registry 拉取、GitHub / Hugging Face 文件下载，以及离线镜像打包。它不依赖第三方免费代理，配置、带宽和访问边界都由你自己控制。
 
+> **Fork 维护说明**：本仓库基于 [上游项目 `sky22333/hubproxy`](https://github.com/sky22333/hubproxy) Fork，并由 `keleyaa/hubproxy` 独立维护。上游更新不会自动覆盖本仓库；需要的功能会经过筛选后再移植和适配。
+
 ## 能做什么
 
 | 场景 | 解决的问题 | 关键能力 |
