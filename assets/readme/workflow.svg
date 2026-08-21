@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="270" viewBox="0 0 1200 270" role="img" aria-labelledby="workflow-title workflow-desc">
+  <title id="workflow-title">HubProxy request flow</title>
+  <desc id="workflow-desc">Three request families pass through one self-hosted HubProxy route.</desc>
+  <rect width="1200" height="270" rx="24" fill="#f5f7fb"/>
+  <path d="M64 64H1136M64 218H1136" stroke="#d6dce8"/>
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif">
+    <text x="64" y="48" fill="#3159bd" font-size="16" font-weight="700" letter-spacing="2">ONE ROUTE, THREE USE CASES</text>
+
+    <g transform="translate(64 91)">
+      <rect width="230" height="86" rx="16" fill="#ffffff" stroke="#d6dce8"/>
+      <circle cx="30" cy="31" r="10" fill="#315bd3"/>
+      <text x="54" y="37" fill="#18233a" font-size="21" font-weight="700">GitHub / HF</text>
+      <text x="24" y="66" fill="#64728b" font-size="16">Release、Raw、LFS、Clone</text>
+    </g>
+    <g transform="translate(64 188)">
+      <rect width="230" height="0" fill="none"/>
+    </g>
+
+    <path d="M318 134H414" stroke="#7d9bf2" stroke-width="3" stroke-linecap="round"/>
+    <path d="m404 126 12 8-12 8" fill="none" stroke="#7d9bf2" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <g transform="translate(446 84)">
+      <rect width="308" height="100" rx="20" fill="#315bd3"/>
+      <text x="28" y="42" fill="#ffffff" font-size="26" font-weight="700">HubProxy</text>
+      <text x="28" y="72" fill="#dbe5ff" font-size="17">缓存 · 限流 · 访问控制 · 流式转发</text>
+    </g>
+
+    <path d="M778 134H874" stroke="#7d9bf2" stroke-width="3" stroke-linecap="round"/>
+    <path d="m864 126 12 8-12 8" fill="none" stroke="#7d9bf2" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <g transform="translate(906 91)">
+      <rect width="230" height="86" rx="16" fill="#ffffff" stroke="#d6dce8"/>
+      <circle cx="30" cy="31" r="10" fill="#b7cf52"/>
+      <text x="54" y="37" fill="#18233a" font-size="21" font-weight="700">可用结果</text>
+      <text x="24" y="66" fill="#64728b" font-size="16">可复制、可流式、可控</text>
+    </g>
+
+    <text x="64" y="248" fill="#64728b" font-size="16">Docker Registry API v2</text>
+    <text x="920" y="248" fill="#3159bd" font-size="16" font-weight="600">自托管 · 单二进制 · Web UI</text>
+  </g>
+</svg>

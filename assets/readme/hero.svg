@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="380" viewBox="0 0 1200 380" role="img" aria-labelledby="hero-title hero-desc">
+  <title id="hero-title">HubProxy: self-hosted Docker, GitHub, and Hugging Face acceleration</title>
+  <desc id="hero-desc">A request path diagram showing origin, HubProxy relay, and ready-to-use output.</desc>
+  <defs>
+    <linearGradient id="hero-glow" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2f5de0" stop-opacity="0.22"/>
+      <stop offset="0.7" stop-color="#101827" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="hero-line" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#7ea1ff"/>
+      <stop offset="1" stop-color="#d8ee72"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="380" rx="28" fill="#101827"/>
+  <rect width="1200" height="380" rx="28" fill="url(#hero-glow)"/>
+  <path d="M48 54H1152" stroke="#30405e" stroke-width="1"/>
+  <path d="M48 326H1152" stroke="#30405e" stroke-width="1"/>
+
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif">
+    <text x="64" y="94" fill="#9eacc8" font-size="17" font-weight="600" letter-spacing="3">SELF-HOSTED REQUEST ROUTE</text>
+    <text x="64" y="176" fill="#f7f9ff" font-size="72" font-weight="700">HubProxy</text>
+    <text x="67" y="218" fill="#c6d0e6" font-size="25">Docker、GitHub、Hugging Face 加速代理</text>
+    <text x="67" y="270" fill="#8fa0bd" font-size="18">把原始地址变成可直接使用的路径，部署在你自己的网络里。</text>
+
+    <g font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15">
+      <rect x="64" y="296" width="98" height="32" rx="16" fill="#1c2b46" stroke="#3d5783"/>
+      <text x="84" y="317" fill="#b9c9e8">GO</text>
+      <rect x="174" y="296" width="112" height="32" rx="16" fill="#1c2b46" stroke="#3d5783"/>
+      <text x="194" y="317" fill="#b9c9e8">VUE 3</text>
+      <rect x="298" y="296" width="116" height="32" rx="16" fill="#1c2b46" stroke="#3d5783"/>
+      <text x="318" y="317" fill="#b9c9e8">MIT</text>
+    </g>
+
+    <g transform="translate(690 88)">
+      <text x="0" y="0" fill="#8fa0bd" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15" letter-spacing="2">PATH / 01</text>
+      <path d="M30 104H392" stroke="url(#hero-line)" stroke-width="4" stroke-linecap="round"/>
+      <path d="M392 104l-16-10m16 10-16 10" stroke="#d8ee72" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="30" cy="104" r="16" fill="#263a64" stroke="#7ea1ff" stroke-width="3"/>
+      <circle cx="210" cy="104" r="22" fill="#315bd3" stroke="#a7bcff" stroke-width="3"/>
+      <circle cx="392" cy="104" r="16" fill="#b7cf52" stroke="#efffb2" stroke-width="3"/>
+      <text x="0" y="151" fill="#dbe4f5" font-size="19" font-weight="600">ORIGIN</text>
+      <text x="173" y="151" fill="#dbe4f5" font-size="19" font-weight="600">RELAY</text>
+      <text x="355" y="151" fill="#dbe4f5" font-size="19" font-weight="600">READY</text>
+      <text x="0" y="178" fill="#8798b6" font-size="16">GitHub / HF / Docker</text>
+      <text x="173" y="178" fill="#8798b6" font-size="16">HubProxy</text>
+      <text x="355" y="178" fill="#d8ee72" font-size="16">your next command</text>
+    </g>
+
+    <g transform="translate(690 286)" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16">
+      <text x="0" y="0" fill="#7183a5">$ docker pull</text>
+      <text x="124" y="0" fill="#d8ee72">example.com/nginx</text>
+      <text x="0" y="28" fill="#7183a5">$ curl -L</text>
+      <text x="91" y="28" fill="#7ea1ff">https://example.com/https://github.com/...</text>
+    </g>
+  </g>
+</svg>
