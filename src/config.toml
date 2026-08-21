@@ -8,6 +8,9 @@ fileSize = 2147483648
 # HTTP/2 多路复用
 enableH2C = false
 enableFrontend = true
+# 只有这些 CIDR 的反向代理可提供 X-Forwarded-For / X-Real-IP。
+# 请显式添加反代的精确 CIDR；不要信任整个私有网络。
+trustedProxies = ["127.0.0.0/8", "::1/128"]
 
 [rateLimit]
 # 每个IP每周期允许的请求数

@@ -14,7 +14,8 @@ Environment variables override config after `config.toml` is loaded. Sections no
 | `SERVER_PORT` | `[server].port` | Listen port |
 | `ENABLE_H2C` | `[server].enableH2C` | Enable HTTP/2 Cleartext (`true`/`false`) |
 | `ENABLE_FRONTEND` | `[server].enableFrontend` | Enable web UI (`true`/`false`) |
-| `MAX_FILE_SIZE` | `[server].fileSize` | Max single-file size (bytes) |
+| `MAX_FILE_SIZE` | `[server].fileSize` | Max complete file size (bytes) |
+| `TRUSTED_PROXIES` | `[server].trustedProxies` | Replace trusted proxy IPs/CIDRs, comma-separated |
 | `RATE_LIMIT` | `[rateLimit].requestLimit` | Requests per IP per period |
 | `RATE_PERIOD_HOURS` | `[rateLimit].periodHours` | Rate limit period (hours) |
 | `IP_WHITELIST` | `[security].whiteList` | Append rate-limit exempt IPs, comma-separated |
@@ -33,6 +34,7 @@ docker run -d \
   -e SERVER_PORT=5000 \
   -e RATE_LIMIT=1000 \
   -e IP_WHITELIST=10.0.0.0/8,192.168.1.100 \
+  -e TRUSTED_PROXIES=172.20.0.2/32 \
   -v ./config.toml:/app/config.toml:ro \
   ghcr.io/sky22333/hubproxy
 ```
@@ -43,4 +45,4 @@ docker run -d \
 |----------|----------------|
 | systemd service | `CONFIG_PATH=/etc/hubproxy/config.toml` (built into service file) |
 | Docker | Mount `/app/config.toml`, use `-e` for quick overrides |
-| Local development | `CONFIG_PATH=./src/config.toml go run .` |
+| Local development | `cd src && CONFIG_PATH=./config.toml go run .` |

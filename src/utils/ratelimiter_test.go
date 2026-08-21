@@ -2,9 +2,12 @@ package utils
 
 import (
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"hubproxy/config"
 )
 
 func TestExtractIPFromAddress(t *testing.T) {
@@ -70,5 +73,68 @@ func TestClientIPTrustsXFFFromTrustedProxy(t *testing.T) {
 
 	if got != "203.0.113.50" {
 		t.Fatalf("ClientIP() = %q, want 203.0.113.50", got)
+	}
+}
+
+func TestClientIPDoesNotTrustPrivatePeersByDefault(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(configPath, nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CONFIG_PATH", configPath)
+	if err := config.LoadConfig(); err != nil {
+		t.Fatal(err)
+	}
+
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	ConfigureTrustedProxies(router)
+
+	var got string
+	router.GET("/", func(c *gin.Context) {
+		got = c.ClientIP()
+	})
+
+	req := httptest.NewRequest("GET", "/", nil)
+	req.RemoteAddr = "10.0.0.25:12345"
+	req.Header.Set("X-Forwarded-For", "203.0.113.50")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	if got != "10.0.0.25" {
+		t.Fatalf("ClientIP() = %q, want direct private peer address", got)
+	}
+}
+
+func TestClientIPTrustsConfiguredProxy(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.toml")
+	configData := []byte("[server]\ntrustedProxies = [\"10.0.0.0/8\"]\n")
+	if err := os.WriteFile(configPath, configData, 0644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CONFIG_PATH", configPath)
+	if err := config.LoadConfig(); err != nil {
+		t.Fatal(err)
+	}
+
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	if err := ConfigureTrustedProxies(router); err != nil {
+		t.Fatal(err)
+	}
+
+	var got string
+	router.GET("/", func(c *gin.Context) {
+		got = c.ClientIP()
+	})
+
+	req := httptest.NewRequest("GET", "/", nil)
+	req.RemoteAddr = "10.0.0.25:12345"
+	req.Header.Set("X-Forwarded-For", "203.0.113.50")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	if got != "203.0.113.50" {
+		t.Fatalf("ClientIP() = %q, want forwarded client address", got)
 	}
 }

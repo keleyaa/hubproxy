@@ -3,18 +3,16 @@ title: IP Trust
 description: How HubProxy identifies real client IPs and prevents spoofing.
 ---
 
-HubProxy uses Gin's `ClientIP()` with trusted proxy CIDRs to decide when to trust forwarding headers.
+HubProxy uses Gin's `ClientIP()` with the configured `[server].trustedProxies` CIDRs to decide when to trust forwarding headers.
 
 ## Trusted Proxy CIDRs
 
-Forwarding headers are only read when the TCP connection originates from:
+Forwarding headers are only read when the TCP connection originates from a configured CIDR. The secure default is loopback only:
 
-- `127.0.0.0/8` (loopback)
-- `10.0.0.0/8` (private Class A)
-- `172.16.0.0/12` (private Class B)
-- `192.168.0.0/16` (private Class C)
+- `127.0.0.0/8`
+- `::1/128`
 
-Direct public connections **never** trust forwarding headers.
+Set exact Nginx/Caddy/load-balancer source CIDRs in `[server].trustedProxies` or `TRUSTED_PROXIES`; do not trust broad private ranges by default.
 
 ## Rate Limit Keys
 

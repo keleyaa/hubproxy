@@ -70,15 +70,15 @@ curl -L -O "https://example.com/github.com/owner/repo/releases/download/v1.0.0/a
 
 ## Script Nesting
 
-HubProxy can rewrite GitHub URLs inside `.sh` / `.ps1` install scripts (max 10MB). Behind a reverse proxy, set `X-Forwarded-Host` correctly — see [Reverse Proxy](/en/deployment/reverse-proxy/).
+HubProxy can rewrite GitHub URLs inside identity- or gzip-encoded `.sh` / `.ps1` install scripts (max 10MB). Range responses and other content encodings pass through unchanged. Behind a reverse proxy, configure `trustedProxies` and `X-Forwarded-Host` correctly — see [Reverse Proxy](/en/deployment/reverse-proxy/).
 
 ## Limits and Blocks
 
 | Limit | Description |
 |-------|-------------|
 | Web content | `text/html`, `application/xml`, etc. are blocked (403) — not for browsing GitHub pages |
-| File size | `[server].fileSize` caps single-file downloads (default 2GB) |
-| Repo access | `[access].whiteList` / `blackList` restrict proxied GitHub repos and Hugging Face resources |
+| File size | `[server].fileSize` caps the complete file size (default 2GB); declared sizes are rejected early and unknown-length streams are cut off |
+| Upstream headers | `Range` is preserved; client credentials, cookies, forwarding, and hop-by-hop headers are stripped |
 
 Large Release files support `wget -c` resume — see [Transfer Capabilities](/en/guides/capabilities/).
 

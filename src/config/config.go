@@ -1,7 +1,9 @@
 package config
 
 import (
+	"errors"
 	"fmt"
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -22,11 +24,12 @@ type RegistryMapping struct {
 // AppConfig 应用配置结构体
 type AppConfig struct {
 	Server struct {
-		Host           string `toml:"host"`
-		Port           int    `toml:"port"`
-		FileSize       int64  `toml:"fileSize"`
-		EnableH2C      bool   `toml:"enableH2C"`
-		EnableFrontend bool   `toml:"enableFrontend"`
+		Host           string   `toml:"host"`
+		Port           int      `toml:"port"`
+		FileSize       int64    `toml:"fileSize"`
+		EnableH2C      bool     `toml:"enableH2C"`
+		EnableFrontend bool     `toml:"enableFrontend"`
+		TrustedProxies []string `toml:"trustedProxies"`
 	} `toml:"server"`
 
 	RateLimit struct {
@@ -71,17 +74,19 @@ var (
 func DefaultConfig() *AppConfig {
 	return &AppConfig{
 		Server: struct {
-			Host           string `toml:"host"`
-			Port           int    `toml:"port"`
-			FileSize       int64  `toml:"fileSize"`
-			EnableH2C      bool   `toml:"enableH2C"`
-			EnableFrontend bool   `toml:"enableFrontend"`
+			Host           string   `toml:"host"`
+			Port           int      `toml:"port"`
+			FileSize       int64    `toml:"fileSize"`
+			EnableH2C      bool     `toml:"enableH2C"`
+			EnableFrontend bool     `toml:"enableFrontend"`
+			TrustedProxies []string `toml:"trustedProxies"`
 		}{
 			Host:           "0.0.0.0",
 			Port:           5000,
 			FileSize:       2 * 1024 * 1024 * 1024,
 			EnableH2C:      false,
 			EnableFrontend: true,
+			TrustedProxies: []string{"127.0.0.0/8", "::1/128"},
 		},
 		RateLimit: struct {
 			RequestLimit int     `toml:"requestLimit"`
@@ -174,6 +179,7 @@ func GetConfig() *AppConfig {
 	}
 
 	configCopy := *appConfig
+	configCopy.Server.TrustedProxies = append([]string(nil), appConfig.Server.TrustedProxies...)
 	configCopy.Security.WhiteList = append([]string(nil), appConfig.Security.WhiteList...)
 	configCopy.Security.BlackList = append([]string(nil), appConfig.Security.BlackList...)
 	configCopy.Access.WhiteList = append([]string(nil), appConfig.Access.WhiteList...)
@@ -208,15 +214,20 @@ func LoadConfig() error {
 	cfg := DefaultConfig()
 	path := configFilePath()
 
-	if data, err := os.ReadFile(path); err == nil {
-		if err := toml.Unmarshal(data, cfg); err != nil {
-			return fmt.Errorf("解析配置文件 %s 失败: %v", path, err)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("读取配置文件 %s 失败: %w", path, err)
 		}
-	} else {
 		fmt.Printf("未找到配置文件 %s，使用默认配置\n", path)
+	} else if err := toml.Unmarshal(data, cfg); err != nil {
+		return fmt.Errorf("解析配置文件 %s 失败: %w", path, err)
 	}
 
 	overrideFromEnv(cfg)
+	if err := validateConfig(cfg); err != nil {
+		return err
+	}
 	setConfig(cfg)
 
 	return nil
@@ -247,6 +258,9 @@ func overrideFromEnv(cfg *AppConfig) {
 			cfg.Server.FileSize = size
 		}
 	}
+	if val, ok := os.LookupEnv("TRUSTED_PROXIES"); ok {
+		cfg.Server.TrustedProxies = splitCommaSeparated(val)
+	}
 
 	if val := os.Getenv("RATE_LIMIT"); val != "" {
 		if limit, err := strconv.Atoi(val); err == nil && limit > 0 {
@@ -275,4 +289,32 @@ func overrideFromEnv(cfg *AppConfig) {
 			cfg.Download.MaxImages = maxImages
 		}
 	}
+}
+
+func validateConfig(cfg *AppConfig) error {
+	for _, proxy := range cfg.Server.TrustedProxies {
+		proxy = strings.TrimSpace(proxy)
+		if proxy == "" {
+			return fmt.Errorf("server.trustedProxies contains an empty entry")
+		}
+		if net.ParseIP(proxy) != nil {
+			continue
+		}
+		if _, _, err := net.ParseCIDR(proxy); err != nil {
+			return fmt.Errorf("invalid server.trustedProxies entry %q: %w", proxy, err)
+		}
+	}
+	return nil
+}
+
+func splitCommaSeparated(value string) []string {
+	if strings.TrimSpace(value) == "" {
+		return nil
+	}
+
+	entries := strings.Split(value, ",")
+	for index := range entries {
+		entries[index] = strings.TrimSpace(entries[index])
+	}
+	return entries
 }

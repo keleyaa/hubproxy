@@ -44,9 +44,7 @@ enabled = true
 | `google` | GCR auth endpoint |
 | `quay` | Quay.io auth endpoint |
 
-:::note
-`authType` matches upstream token auth endpoints only. The current version does **not** inject GitHub tokens or Google service accounts — all pulls use anonymous auth and client credentials are not forwarded. **Private authenticated images cannot be pulled.**
-:::
+`authType` identifies upstream token endpoints only. HubProxy uses anonymous pulls and does **not** inject GitHub tokens or Google service accounts. Client credentials are not forwarded. **Private authenticated images cannot be pulled.**
 
 ## Pull Path Format
 
@@ -60,12 +58,7 @@ docker pull example.com/ghcr.io/owner/image:tag
 
 Also supports containerd `ns` query parameter for configured registries.
 
-## Enable/Disable
-
-```toml
-[registries."quay.io"]
-enabled = false
-```
+A disabled registry returns `404` for both image and token requests; it is never silently routed to Docker Hub.
 
 ## Token and Manifest Cache
 
@@ -77,4 +70,4 @@ enabled = true
 defaultTTL = "20m"
 ```
 
-Digest refs cache for 24 hours; common tags like `latest` cache for 10 minutes. See [config.toml Reference](/en/configuration/reference/#tokencache).
+Anonymous `GET /token` responses may be cached. Requests carrying credential-related headers bypass the cache and those headers are not forwarded upstream.

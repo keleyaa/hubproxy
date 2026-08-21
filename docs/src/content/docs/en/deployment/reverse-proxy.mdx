@@ -3,7 +3,18 @@ title: Reverse Proxy
 description: Configure Caddy and Nginx to pass the real client IP correctly.
 ---
 
-The reverse proxy must **overwrite** the real client IP so HubProxy can rate-limit per user and resist IP spoofing.
+HubProxy only trusts forwarding headers when the TCP connection comes from a configured `trustedProxies` CIDR. The default is loopback only (`127.0.0.0/8`, `::1/128`).
+
+## Configure the proxy CIDR
+
+For a local Nginx/Caddy process, the defaults work. For a container, load balancer, or separate proxy host, add only the exact source CIDR that connects to HubProxy:
+
+```toml
+[server]
+trustedProxies = ["172.20.0.2/32"]
+```
+
+Or set `TRUSTED_PROXIES=172.20.0.2/32`. Never trust an entire private network unless every host is an authenticated proxy.
 
 ## Caddy
 
@@ -46,7 +57,7 @@ location / {
     proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header X-Forwarded-For $remote_addr;
     proxy_set_header X-Forwarded-Proto $scheme;
-}
+    proxy_set_header X-Forwarded-Host $host;
 ```
 
 ### GitHub acceleration shows "invalid input"
@@ -55,11 +66,6 @@ If GitHub acceleration fails behind Nginx, check `proxy_set_header Host` per [is
 
 ## How It Works
 
-HubProxy only trusts forwarding headers when the TCP connection comes from trusted private/local ranges:
-
-- `127.0.0.0/8`
-- `10.0.0.0/8`
-- `172.16.0.0/12`
-- `192.168.0.0/16`
+Forwarding headers are ignored for every connection except the configured `trustedProxies` CIDRs. Direct public connections therefore use the TCP remote address.
 
 See [IP Trust](/en/security/ip-trust/) for details.

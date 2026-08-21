@@ -27,14 +27,14 @@ var githubExps = []*regexp.Regexp{
 要求：
 
 1. 正则需含 `([^/]+)/([^/]+)` 捕获组，供 `[access]` 匹配 owner/repo
-2. 运行 `go test ./handlers/...`
+2. 运行 `cd src && go test ./handlers/...`
 3. 路由已在 `main.go` 的 `NoRoute(GitHubProxyHandler)` 注册，新域名无需加路由
 
 访问控制逻辑：`src/utils/access_control.go` → `CheckGitHubAccess`。
 
 ## 增加 Docker Registry
 
-`config.toml` → `[registries]`，认证扩展点在 `src/handlers/docker.go` → `createUpstreamOptions()`。
+`config.toml` → `[registries]`。上游 transport 选项位于 `src/handlers/docker.go` 的 `createUpstreamOptions()`；当前只支持匿名拉取，私有 Registry 认证需要单独实现凭据隔离设计。
 
 ## 增加 HTTP 路由
 
@@ -42,9 +42,16 @@ var githubExps = []*regexp.Regexp{
 
 ## 本地开发
 
-```bash
-cd src && CONFIG_PATH=./config.toml go run .
+运行或测试 Go 应用前，需先构建被嵌入的前端：
 
+```bash
+make web-build
+cd src && CONFIG_PATH=./config.toml go run .
+```
+
+另开终端进行前端热更新：
+
+```bash
 cd web && npm ci && npm run dev
 ```
 
@@ -52,7 +59,7 @@ cd web && npm ci && npm run dev
 
 ```bash
 cd web && npm ci && npm run build
-# 将 dist 复制到 src/dist
+# Vite 直接将嵌入产物写到 src/dist。
 cd ../src && go build -o hubproxy .
 ```
 
@@ -72,10 +79,8 @@ docker buildx build --platform linux/amd64,linux/arm64 \
 | builder | golang:1.26-alpine | 编译 + UPX |
 | final | alpine | 运行时 |
 
-## 测试与发布
-
 ```bash
-cd src && go test ./...
+make test
 ```
 
-CI：`.github/workflows/docker-ghcr.yml`（镜像）、`release.yml`（安装包）。
+`make test` 会安装锁定的前端依赖、构建 `src/dist`，再运行 `go test ./...`。CI 会在每次 push 和 pull request 时额外构建 Docker 镜像并检查 `/ready`。

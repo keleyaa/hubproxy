@@ -12,12 +12,13 @@ HubProxy fetches manifests and blobs via go-containerregistry, then returns them
 | Capability | Supported | Notes |
 |------------|-----------|-------|
 | Manifest cache | ✅ | GET cached; digest 24h, `latest` etc. 10m |
-| Token cache | ✅ | Upstream `expires_in` driven |
+| Token cache | ✅ | Anonymous token responses only; credential-bearing requests bypass the cache |
 | Multi-registry paths | ✅ | e.g. `example.com/ghcr.io/owner/image:tag` |
-| containerd `ns` param | ✅ | Matches `[registries]` entries |
-| Auth realm rewrite | ✅ | Upstream token → HubProxy `/token` |
-| HTTP Range / in-layer resume | ❌ | Blobs always fetched fully; client `Range` ignored |
-| Layer-level retry | ✅ | Docker/containerd retries failed layers |
+| containerd `ns` param | ✅ | Matches enabled `[registries]` entries |
+| Registry auth realm rewrite | ❌ | Public/anonymous pulls are handled upstream; private authenticated images are unsupported |
+| Blob `HEAD` | ✅ | Returns metadata without streaming the layer body |
+| HTTP Range / in-layer resume | ❌ | Blob Range requests return `416` instead of silently returning a full layer |
+| Tag pagination | ✅ | `n` / `last` response pagination |
 
 :::note
 Each layer costs at least one blob request against rate limits. No Range inside a layer, but clients may pull **different layers** in parallel.
@@ -25,17 +26,17 @@ Each layer costs at least one blob request against rate limits. No Range inside 
 
 ## GitHub / Hugging Face Downloads
 
-The GitHub proxy (`proxyGitHubWithRedirect`) forwards **all client request headers** (including `Range`) upstream and passes through **status codes and response headers** (`Content-Range`, `Accept-Ranges`, etc.) before streaming the body.
+The GitHub proxy forwards safe request headers, including `Range`, while stripping client credentials, forwarding headers, and hop-by-hop headers. It preserves permitted response status codes and headers (`Content-Range`, `Accept-Ranges`, etc.) before streaming the body.
 
 | Capability | Supported | Notes |
 |------------|-----------|-------|
 | Streaming | ✅ | Direct `io.Copy` for normal files |
 | HTTP Range / resume | ✅ | `wget -c`, `curl -C -`; 206 responses passed through |
 | Multi-connection Range | ✅ | aria2-style parallel chunks (if upstream supports Range) |
-| Redirects | ✅ | Max 20; GitHub Location URLs rewritten |
+| Redirects | ✅ | Explicit HTTPS allowlisted redirects; maximum 20 upstream hops |
 | HTML block | ✅ | `text/html` etc. → 403 |
-| File size limit | ✅ | `[server].fileSize`, default 2GB |
-| `.sh` / `.ps1` rewrite | ⚠️ | Full download + rewrite + chunked output; **no** Range resume |
+| File size limit | ✅ | Declared sizes are validated; unknown-length streams are cut off at `[server].fileSize` |
+| `.sh` / `.ps1` rewrite | ⚠️ | Full download + rewrite only for identity/gzip responses; Range and other encodings pass through unchanged |
 
 ### wget resume example
 
@@ -43,7 +44,7 @@ The GitHub proxy (`proxyGitHubWithRedirect`) forwards **all client request heade
 wget -c "https://example.com/https://github.com/owner/repo/releases/download/v1.0.0/large.bin"
 ```
 
-See `src/handlers/github.go` lines 113–118 (header forward) and 209–231 (response pass-through).
+See `src/handlers/github.go` for request-header filtering, controlled redirects, size validation, and response streaming.
 
 ## Offline image tar
 

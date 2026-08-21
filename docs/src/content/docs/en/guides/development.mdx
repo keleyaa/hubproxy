@@ -27,14 +27,14 @@ var githubExps = []*regexp.Regexp{
 Requirements:
 
 1. Include `([^/]+)/([^/]+)` capture groups for `[access]` owner/repo matching
-2. Run `go test ./handlers/...`
+2. Run `cd src && go test ./handlers/...`
 3. Routes use `NoRoute(GitHubProxyHandler)` in `main.go` — no new route needed
 
 Access control: `src/utils/access_control.go` → `CheckGitHubAccess`.
 
 ## Add Docker Registry
 
-`config.toml` → `[registries]`. Auth hook: `createUpstreamOptions()` in `src/handlers/docker.go`.
+`config.toml` → `[registries]`. Upstream transport options live in `createUpstreamOptions()` in `src/handlers/docker.go`; current support is anonymous pulls only, and private-registry authentication requires a separate credential-isolation design.
 
 ## Add HTTP routes
 
@@ -42,8 +42,16 @@ Register in `buildRouter()` in `src/main.go`.
 
 ## Local dev
 
+Build the embedded frontend before running or testing the Go application:
+
 ```bash
+make web-build
 cd src && CONFIG_PATH=./config.toml go run .
+```
+
+For frontend hot reload in a separate terminal:
+
+```bash
 cd web && npm ci && npm run dev
 ```
 
@@ -51,7 +59,7 @@ Production embed:
 
 ```bash
 cd web && npm ci && npm run build
-# copy dist to src/dist
+# Vite writes the embedded output directly to src/dist.
 cd ../src && go build -o hubproxy .
 ```
 
@@ -71,10 +79,8 @@ docker buildx build --platform linux/amd64,linux/arm64 \
 | builder | golang:1.26-alpine | Go + UPX |
 | final | alpine | Runtime |
 
-## Test & release
-
 ```bash
-cd src && go test ./...
+make test
 ```
 
-CI: `.github/workflows/docker-ghcr.yml`, `release.yml`.
+`make test` installs the locked frontend dependencies, builds `src/dist`, and runs `go test ./...`. CI also builds the Docker image and checks `/ready` on every push and pull request.

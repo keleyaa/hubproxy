@@ -11,9 +11,12 @@ description: HubProxy 配置文件完整参考。
 |----|------|--------|------|
 | `host` | string | `0.0.0.0` | 监听地址 |
 | `port` | int | `5000` | 监听端口 |
-| `fileSize` | int | `2147483648` | 单文件大小上限（字节），仅影响 GitHub / Hugging Face URL 代理 |
+| `fileSize` | int | `2147483648` | 单个完整文件大小上限（字节），仅影响 GitHub / Hugging Face URL 代理；会校验声明大小并在流式转发时强制限制 |
 | `enableH2C` | bool | `false` | 启用 HTTP/2 Cleartext |
 | `enableFrontend` | bool | `true` | 启用 Web 界面（Vue SPA） |
+| `trustedProxies` | string[] | `127.0.0.0/8`、`::1/128` | 允许提供转发头的精确反代 IP/CIDR |
+
+`trustedProxies` 是安全边界。部署在 Nginx、Caddy、Docker 或负载均衡器之后时，只添加该反代的源 CIDR；除非其中每台主机都是经过认证的反代，否则不要信任整个私网网段。
 
 ## [rateLimit]
 
@@ -62,7 +65,7 @@ Docker 拉取一个镜像会请求多个 layer，每个 HTTP 请求均消耗限�
 | 键 | 说明 |
 |----|------|
 | `upstream` | 上游 Registry 地址 |
-| `authHost` | 认证端点（用于匹配 token 请求） |
+| `authHost` | 用于匿名 token 请求的上游认证端点 |
 | `authType` | 认证类型标识（`anonymous`/`github`/`google`/`quay`） |
 | `enabled` | 是否启用 |
 
@@ -87,7 +90,7 @@ Manifest 缓存 TTL 规则：
 | `latest` / `main` / `master` / `dev` / `develop` | 10 分钟 |
 | 其他 tag | `[tokenCache].defaultTTL` |
 
-上游 token 响应中的 `expires_in` 会用于 token 缓存（预留 5 分钟安全余量，最短 5 分钟）。
+匿名 `GET /token` 响应按上游 `expires_in` 缓存。携带客户端凭据的请求会绕过缓存，且这些凭据绝不会转发到上游。
 
 ## HTTP 端点
 
@@ -101,6 +104,10 @@ Manifest 缓存 TTL 规则：
 | `GET /api/image/download?token=...` | 下载单镜像 tar |
 | `POST /api/image/batch?mode=prepare` | 申请批量离线包 token |
 | `GET /api/image/batch?token=...` | 下载批量 tar |
-| `ANY /v2/*` | Docker Registry API v2 代理 |
-| `ANY /token*` | Docker 认证代理 |
+| `GET or HEAD /v2/*` | 匿名 Docker Registry API v2 拉取代理（不支持 `Range`、push 或私有镜像认证） |
+| `GET /token` | 匿名 Docker 上游 token 代理 |
 | 其他路径 | GitHub / Hugging Face 等 URL 代理 |
+
+## 启动失败
+
+配置文件缺失时会使用默认值。配置文件不可读、TOML 格式错误或 `trustedProxies` 无效时，HubProxy 会拒绝启动并以非零状态退出，避免意外回退到更宽松的信任边界。

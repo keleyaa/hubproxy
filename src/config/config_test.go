@@ -39,3 +39,24 @@ proxy = "socks5://127.0.0.1:1080"
 		t.Fatalf("Access.Proxy = %q, want empty override", cfg.Access.Proxy)
 	}
 }
+
+func TestLoadConfigReturnsReadErrors(t *testing.T) {
+	path := t.TempDir()
+	t.Setenv("CONFIG_PATH", path)
+
+	if err := LoadConfig(); err == nil {
+		t.Fatal("LoadConfig() succeeded for a directory path")
+	}
+}
+
+func TestLoadConfigRejectsInvalidTrustedProxy(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte("[server]\ntrustedProxies = [\"not-an-ip\"]\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CONFIG_PATH", path)
+
+	if err := LoadConfig(); err == nil {
+		t.Fatal("LoadConfig() accepted an invalid trusted proxy")
+	}
+}

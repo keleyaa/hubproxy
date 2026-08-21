@@ -6,6 +6,7 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"os"
 	"path"
 	"strings"
 	"time"
@@ -90,8 +91,9 @@ func registerFrontendRoutes(router *gin.Engine, enabled bool) {
 func buildRouter(cfg *config.AppConfig) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.Default()
-	utils.ConfigureTrustedProxies(router)
-
+	if err := utils.ConfigureTrustedProxies(router); err != nil {
+		panic(fmt.Sprintf("配置可信反向代理失败: %v", err))
+	}
 	router.Use(gin.CustomRecovery(func(c *gin.Context, recovered interface{}) {
 		log.Printf("Panic 已恢复: %v", recovered)
 		c.JSON(http.StatusInternalServerError, gin.H{
@@ -108,7 +110,6 @@ func buildRouter(cfg *config.AppConfig) *gin.Engine {
 	handlers.RegisterSearchRoute(router)
 
 	router.Any("/token", handlers.ProxyDockerAuthGin)
-	router.Any("/token/*path", handlers.ProxyDockerAuthGin)
 	router.Any("/v2/*path", handlers.ProxyDockerRegistryGin)
 	router.NoRoute(handlers.GitHubProxyHandler)
 
@@ -117,8 +118,8 @@ func buildRouter(cfg *config.AppConfig) *gin.Engine {
 
 func main() {
 	if err := config.LoadConfig(); err != nil {
-		fmt.Printf("配置加载失败: %v\n", err)
-		return
+		fmt.Fprintf(os.Stderr, "配置加载失败: %v\n", err)
+		os.Exit(1)
 	}
 
 	utils.InitHTTPClients()
@@ -158,8 +159,9 @@ func main() {
 		server.Handler = router
 	}
 
-	if err := server.ListenAndServe(); err != nil {
-		fmt.Printf("启动服务失败: %v\n", err)
+	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		fmt.Fprintf(os.Stderr, "启动服务失败: %v\n", err)
+		os.Exit(1)
 	}
 }
 

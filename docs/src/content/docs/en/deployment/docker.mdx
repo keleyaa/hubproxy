@@ -1,4 +1,4 @@
-﻿---
+---
 title: Docker Deployment
 description: Deploy HubProxy with Docker and Docker Compose.
 ---
@@ -22,7 +22,7 @@ The repository includes `docker-compose.yml`:
 docker compose up -d
 ```
 
-Mounts `./src/config.toml` to `/app/config.toml`. Log rotation (`200m × 3`) is preconfigured in Compose — no need to duplicate in `docker run`.
+Mounts `./src/config.toml` to `/app/config.toml`. Log rotation (`200m × 3`) is preconfigured in Compose, so there is no need to duplicate it in `docker run`.
 
 :::caution
 In production, avoid mapping port 5000 directly to the public internet. Let a Caddy/Nginx container reach HubProxy on the internal network instead.
@@ -39,7 +39,7 @@ hubproxy: internal 5000 only, not mapped to host public interface
 
 ## Health Check
 
-The image has no built-in `HEALTHCHECK`. Verify manually:
+The image includes a `/ready` Docker `HEALTHCHECK`. Docker Compose and other orchestrators can use the image health status to wait for HubProxy to finish starting before routing traffic.
 
 ```bash
 curl http://127.0.0.1:5000/ready

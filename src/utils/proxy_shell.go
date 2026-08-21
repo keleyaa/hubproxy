@@ -15,9 +15,21 @@ var githubRegex = regexp.MustCompile(`(?:^|[\s'"(=,\[{;|&<>])https?://(?:github\
 // MaxShellSize 限制最大处理大小为 10MB
 const MaxShellSize = 10 * 1024 * 1024
 
-// ProcessSmart Shell脚本智能处理函数
+// ProcessSmart reads and rewrites shell scripts up to MaxShellSize.
 func ProcessSmart(input io.Reader, isCompressed bool, host string) (io.Reader, int64, error) {
-	content, err := readShellContent(input, isCompressed)
+	return ProcessSmartWithLimit(input, isCompressed, host, MaxShellSize)
+}
+
+// ProcessSmartWithLimit reads and rewrites a shell script without exceeding maxSize.
+func ProcessSmartWithLimit(input io.Reader, isCompressed bool, host string, maxSize int64) (io.Reader, int64, error) {
+	if maxSize <= 0 {
+		return nil, 0, fmt.Errorf("脚本文件大小上限必须大于 0")
+	}
+	if maxSize > MaxShellSize {
+		maxSize = MaxShellSize
+	}
+
+	content, err := readShellContent(input, isCompressed, maxSize)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -35,7 +47,7 @@ func ProcessSmart(input io.Reader, isCompressed bool, host string) (io.Reader, i
 	return strings.NewReader(processed), int64(len(processed)), nil
 }
 
-func readShellContent(input io.Reader, isCompressed bool) ([]byte, error) {
+func readShellContent(input io.Reader, isCompressed bool, maxSize int64) ([]byte, error) {
 	var reader io.Reader = input
 
 	if isCompressed {
@@ -58,16 +70,14 @@ func readShellContent(input io.Reader, isCompressed bool) ([]byte, error) {
 		}
 	}
 
-	limit := int64(MaxShellSize + 1)
-	limitedReader := io.LimitReader(reader, limit)
-
+	limitedReader := io.LimitReader(reader, maxSize+1)
 	data, err := io.ReadAll(limitedReader)
 	if err != nil {
 		return nil, fmt.Errorf("读取内容失败: %v", err)
 	}
 
-	if int64(len(data)) > MaxShellSize {
-		return nil, fmt.Errorf("脚本文件过大，超过 %d MB 限制", MaxShellSize/1024/1024)
+	if int64(len(data)) > maxSize {
+		return nil, fmt.Errorf("脚本文件过大，超过 %d MB 限制", maxSize/1024/1024)
 	}
 
 	return data, nil

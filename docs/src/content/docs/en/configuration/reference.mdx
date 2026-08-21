@@ -11,9 +11,12 @@ Default config path is `./config.toml` in the working directory. Override with `
 |-----|------|---------|-------------|
 | `host` | string | `0.0.0.0` | Listen address |
 | `port` | int | `5000` | Listen port |
-| `fileSize` | int | `2147483648` | Max single-file size (bytes), GitHub / Hugging Face URL proxy only |
+| `fileSize` | int | `2147483648` | Max complete file size (bytes), GitHub / Hugging Face URL proxy only; checked from declared sizes and while streaming |
 | `enableH2C` | bool | `false` | Enable HTTP/2 Cleartext |
 | `enableFrontend` | bool | `true` | Enable web UI (Vue SPA) |
+| `trustedProxies` | string[] | `127.0.0.0/8`, `::1/128` | Exact proxy IPs/CIDRs allowed to supply forwarding headers |
+
+`trustedProxies` is a security boundary. When deployed behind Nginx, Caddy, Docker, or a load balancer, add only that proxy's source CIDR. Do not add broad private-network ranges unless every host in them is an authenticated proxy.
 
 ## [rateLimit]
 
@@ -62,7 +65,7 @@ Per-registry keys:
 | Key | Description |
 |-----|-------------|
 | `upstream` | Upstream registry host |
-| `authHost` | Auth endpoint (for token request matching) |
+| `authHost` | Upstream token endpoint for anonymous token requests |
 | `authType` | Auth type label (`anonymous` / `github` / `google` / `quay`) |
 | `enabled` | Enable or disable |
 
@@ -87,7 +90,7 @@ Manifest cache TTL rules:
 | `latest` / `main` / `master` / `dev` / `develop` | 10 minutes |
 | Other tags | `[tokenCache].defaultTTL` |
 
-Upstream token `expires_in` is used for token cache (5-minute safety margin, minimum 5 minutes).
+Anonymous `GET /token` responses are cached by upstream expiry. Requests carrying client credentials bypass the cache and those credentials are never forwarded upstream.
 
 ## HTTP Endpoints
 
@@ -101,6 +104,10 @@ Upstream token `expires_in` is used for token cache (5-minute safety margin, min
 | `GET /api/image/download?token=...` | Download single-image tar |
 | `POST /api/image/batch?mode=prepare` | Request batch offline token |
 | `GET /api/image/batch?token=...` | Download batch tar |
-| `ANY /v2/*` | Docker Registry API v2 proxy |
-| `ANY /token*` | Docker auth proxy |
+| `GET or HEAD /v2/*` | Anonymous Docker Registry API v2 pull proxy (`Range`, pushes, and private image auth are not supported) |
+| `GET /token` | Anonymous Docker upstream token proxy |
 | Other paths | GitHub / Hugging Face URL proxy |
+
+## Startup failures
+
+When the configuration file is absent, HubProxy uses defaults. If the file cannot be read, is invalid TOML, or contains invalid `trustedProxies`, HubProxy refuses to start and exits non-zero rather than falling back to a broader trust boundary.

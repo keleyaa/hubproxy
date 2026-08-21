@@ -67,3 +67,24 @@ func TestReadShellContentGzip(t *testing.T) {
 		t.Fatalf("gzip content not rewritten: %q", buf.String())
 	}
 }
+
+func TestProcessSmartHonorsConfiguredLimit(t *testing.T) {
+	if _, _, err := ProcessSmartWithLimit(strings.NewReader("12345"), false, "proxy.example.com", 4); err == nil {
+		t.Fatal("ProcessSmartWithLimit() accepted a script larger than its configured limit")
+	}
+}
+
+func TestProcessSmartWithLimitRejectsExpandedGzip(t *testing.T) {
+	var compressed strings.Builder
+	gz := gzip.NewWriter(&compressed)
+	if _, err := gz.Write([]byte("12345")); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, err := ProcessSmartWithLimit(strings.NewReader(compressed.String()), true, "proxy.example.com", 4); err == nil {
+		t.Fatal("ProcessSmartWithLimit() accepted decompressed content larger than its configured limit")
+	}
+}

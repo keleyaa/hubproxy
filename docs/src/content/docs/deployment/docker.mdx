@@ -1,4 +1,4 @@
-﻿---
+---
 title: Docker 部署
 description: 使用 Docker 与 Docker Compose 部署 HubProxy。
 ---
@@ -39,7 +39,7 @@ hubproxy: 仅内网暴露 5000，不映射到宿主机公网
 
 ## 健康检查
 
-容器镜像未内置 `HEALTHCHECK`，可手动验证：
+镜像内置 `/ready` Docker `HEALTHCHECK`。Docker Compose 和其他编排器可以通过镜像 health status 在将流量转给 HubProxy 前等待其完成启动。
 
 ```bash
 curl http://127.0.0.1:5000/ready

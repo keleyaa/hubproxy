@@ -63,6 +63,7 @@ curl "https://example.com/api/tags/library/nginx"
 - 公网服务建议配置 `[access].whiteList` 限制可代理的镜像
 - 配合反向代理时确保正确传递客户端 IP，详见 [反向代理配置](/deployment/reverse-proxy/)
 - 当前版本对 Registry 使用匿名拉取，**无法**通过 HubProxy 拉取需要认证的私有镜像
+- blob 的 HTTP `Range`/layer 内断点续传不支持；此类请求返回 `416`，客户端可并行拉取不同 layer
 
 ## 其他环境
 

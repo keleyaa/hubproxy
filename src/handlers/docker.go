@@ -1,19 +1,18 @@
 package handlers
 
 import (
-	"context"
 	"fmt"
-	"io"
-	"net/http"
-	"strings"
-	"time"
-
 	"github.com/gin-gonic/gin"
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"hubproxy/config"
 	"hubproxy/utils"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
 )
 
 // DockerProxy Docker代理配置
@@ -31,9 +30,10 @@ type RegistryDetector struct{}
 func (rd *RegistryDetector) detectRegistryDomain(c *gin.Context, path string) (string, string) {
 	cfg := config.GetConfig()
 
-	// 兼容Containerd的ns参数
+	// 兼容Containerd的ns参数。已配置的禁用 Registry 也必须被识别，
+	// 这样请求不会错误地回退到 Docker Hub。
 	if ns := c.Query("ns"); ns != "" {
-		if mapping, exists := cfg.Registries[ns]; exists && mapping.Enabled {
+		if _, exists := cfg.Registries[ns]; exists {
 			return ns, path
 		}
 	}
@@ -86,10 +86,14 @@ func InitDockerProxy() {
 	}
 }
 
-// ProxyDockerRegistryGin 标准Docker Registry API v2代理
 func ProxyDockerRegistryGin(c *gin.Context) {
-	path := c.Request.URL.Path
+	if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead {
+		c.Header("Allow", "GET, HEAD")
+		c.Status(http.StatusMethodNotAllowed)
+		return
+	}
 
+	path := c.Request.URL.Path
 	if path == "/v2/" {
 		c.JSON(http.StatusOK, gin.H{})
 		return
@@ -107,10 +111,12 @@ func handleRegistryRequest(c *gin.Context, path string) {
 	pathWithoutV2 := strings.TrimPrefix(path, "/v2/")
 
 	if registryDomain, remainingPath := registryDetector.detectRegistryDomain(c, pathWithoutV2); registryDomain != "" {
-		if registryDetector.isRegistryEnabled(registryDomain) {
-			handleMultiRegistryRequest(c, registryDomain, remainingPath)
+		if !registryDetector.isRegistryEnabled(registryDomain) {
+			c.String(http.StatusNotFound, "Registry is disabled")
 			return
 		}
+		handleMultiRegistryRequest(c, registryDomain, remainingPath)
+		return
 	}
 
 	imageName, apiType, reference := parseRegistryPath(pathWithoutV2)
@@ -237,6 +243,10 @@ func handleManifestRequest(c *gin.Context, imageRef, reference string) {
 
 // handleBlobRequest 处理blob请求
 func handleBlobRequest(c *gin.Context, imageRef, digest string) {
+	if rejectUnsupportedBlobRange(c) {
+		return
+	}
+
 	digestRef, err := name.NewDigest(fmt.Sprintf("%s@%s", imageRef, digest))
 	if err != nil {
 		fmt.Printf("解析digest引用失败: %v\n", err)
@@ -258,6 +268,15 @@ func handleBlobRequest(c *gin.Context, imageRef, digest string) {
 		return
 	}
 
+	c.Header("Content-Type", "application/octet-stream")
+	c.Header("Content-Length", fmt.Sprintf("%d", size))
+	c.Header("Docker-Content-Digest", digest)
+	c.Header("Accept-Ranges", "none")
+	if c.Request.Method == http.MethodHead {
+		c.Status(http.StatusOK)
+		return
+	}
+
 	reader, err := layer.Compressed()
 	if err != nil {
 		fmt.Printf("获取layer内容失败: %v\n", err)
@@ -265,10 +284,6 @@ func handleBlobRequest(c *gin.Context, imageRef, digest string) {
 		return
 	}
 	defer reader.Close()
-
-	c.Header("Content-Type", "application/octet-stream")
-	c.Header("Content-Length", fmt.Sprintf("%d", size))
-	c.Header("Docker-Content-Digest", digest)
 
 	c.Status(http.StatusOK)
 	if _, err := io.Copy(c.Writer, reader); err != nil {
@@ -292,21 +307,114 @@ func handleTagsRequest(c *gin.Context, imageRef string) {
 		return
 	}
 
-	response := map[string]interface{}{
-		"name": strings.TrimPrefix(imageRef, dockerProxy.registry.Name()+"/"),
-		"tags": tags,
-	}
-
-	c.JSON(http.StatusOK, response)
+	writeTagListResponse(c, strings.TrimPrefix(imageRef, dockerProxy.registry.Name()+"/"), tags)
 }
 
-// ProxyDockerAuthGin Docker认证代理
-func ProxyDockerAuthGin(c *gin.Context) {
-	if utils.IsTokenCacheEnabled() {
-		proxyDockerAuthWithCache(c)
-	} else {
-		proxyDockerAuthOriginal(c)
+func rejectUnsupportedBlobRange(c *gin.Context) bool {
+	if c.Request.Header.Get("Range") == "" {
+		return false
 	}
+	c.Header("Accept-Ranges", "none")
+	c.Status(http.StatusRequestedRangeNotSatisfiable)
+	return true
+}
+
+func writeTagListResponse(c *gin.Context, imageName string, tags []string) {
+	page, nextLast, err := paginateRegistryTags(c, tags)
+	if err != nil {
+		c.String(http.StatusBadRequest, err.Error())
+		return
+	}
+
+	if nextLast != "" {
+		nextURL := *c.Request.URL
+		query := nextURL.Query()
+		query.Set("last", nextLast)
+		nextURL.RawQuery = query.Encode()
+		c.Header("Link", fmt.Sprintf("<%s>; rel=\"next\"", nextURL.String()))
+	}
+	c.JSON(http.StatusOK, gin.H{"name": imageName, "tags": page})
+}
+
+func paginateRegistryTags(c *gin.Context, tags []string) ([]string, string, error) {
+	pageSize := len(tags)
+	if requestedSize := c.Query("n"); requestedSize != "" {
+		parsedSize, err := strconv.Atoi(requestedSize)
+		if err != nil || parsedSize < 1 {
+			return nil, "", fmt.Errorf("invalid tag page size")
+		}
+		pageSize = parsedSize
+	}
+
+	start := 0
+	if last := c.Query("last"); last != "" {
+		found := false
+		for index, tag := range tags {
+			if tag == last {
+				start = index + 1
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, "", fmt.Errorf("tag cursor not found")
+		}
+	}
+
+	end := len(tags)
+	if pageSize < len(tags)-start {
+		end = start + pageSize
+	}
+	page := tags[start:end]
+	if end == len(tags) {
+		return page, "", nil
+	}
+	return page, page[len(page)-1], nil
+}
+
+func ProxyDockerAuthGin(c *gin.Context) {
+	if c.Request.Method != http.MethodGet {
+		c.Header("Allow", http.MethodGet)
+		c.Status(http.StatusMethodNotAllowed)
+		return
+	}
+	if isRegistryServiceDisabled(c.Query("service")) {
+		c.String(http.StatusNotFound, "Registry is disabled")
+		return
+	}
+	if utils.IsTokenCacheEnabled() && isCacheableTokenRequest(c.Request) {
+		proxyDockerAuthWithCache(c)
+		return
+	}
+	proxyDockerAuthOriginal(c)
+}
+
+func isCacheableTokenRequest(request *http.Request) bool {
+	if request.Method != http.MethodGet {
+		return false
+	}
+
+	for header := range request.Header {
+		switch http.CanonicalHeaderKey(header) {
+		case "Accept", "User-Agent", "Accept-Encoding", "Connection", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-Ip":
+			continue
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func isRegistryServiceDisabled(service string) bool {
+	if service == "" {
+		return false
+	}
+	for domain, mapping := range config.GetConfig().Registries {
+		if (service == domain || service == mapping.Upstream) && !mapping.Enabled {
+			return true
+		}
+	}
+	return false
 }
 
 // proxyDockerAuthWithCache 带缓存的认证代理
@@ -360,7 +468,7 @@ func proxyDockerAuthOriginal(c *gin.Context) {
 	}
 
 	req, err := http.NewRequestWithContext(
-		context.Background(),
+		c.Request.Context(),
 		c.Request.Method,
 		authURL,
 		c.Request.Body,
@@ -370,11 +478,7 @@ func proxyDockerAuthOriginal(c *gin.Context) {
 		return
 	}
 
-	for key, values := range c.Request.Header {
-		for _, value := range values {
-			req.Header.Add(key, value)
-		}
-	}
+	copyTokenRequestHeaders(req.Header, c.Request.Header)
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -383,27 +487,32 @@ func proxyDockerAuthOriginal(c *gin.Context) {
 	}
 	defer resp.Body.Close()
 
-	proxyHost := c.Request.Host
-	if proxyHost == "" {
-		cfg := config.GetConfig()
-		proxyHost = fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port)
-		if cfg.Server.Host == "0.0.0.0" {
-			proxyHost = fmt.Sprintf("localhost:%d", cfg.Server.Port)
-		}
-	}
-
-	for key, values := range resp.Header {
-		for _, value := range values {
-			if key == "Www-Authenticate" {
-				value = rewriteAuthHeader(value, proxyHost)
-			}
-			c.Header(key, value)
-		}
-	}
+	copyTokenResponseHeaders(c, resp.Header)
 
 	c.Status(resp.StatusCode)
 	if _, err := io.Copy(c.Writer, resp.Body); err != nil {
 		fmt.Printf("复制认证响应失败: %v\n", err)
+	}
+}
+
+func copyTokenResponseHeaders(c *gin.Context, headers http.Header) {
+	hopByHop := connectionHeaderSet(headers)
+	for key, values := range headers {
+		canonicalKey := http.CanonicalHeaderKey(key)
+		if _, skip := hopByHop[canonicalKey]; skip || canonicalKey == "Set-Cookie" || canonicalKey == "Set-Cookie2" {
+			continue
+		}
+		for _, value := range values {
+			c.Header(canonicalKey, value)
+		}
+	}
+}
+
+func copyTokenRequestHeaders(destination, source http.Header) {
+	for _, header := range []string{"Accept", "User-Agent"} {
+		for _, value := range source.Values(header) {
+			destination.Add(header, value)
+		}
 	}
 }
 
@@ -441,22 +550,8 @@ func resolveAuthHost(service string) string {
 	return ""
 }
 
-// rewriteAuthHeader 将上游认证 realm 统一改写到本机 /token，避免 quay 等变成 /v2/auth 误入 Registry 路由。
-func rewriteAuthHeader(authHeader, proxyHost string) string {
-	proxyToken := "http://" + proxyHost + "/token"
-
-	cfg := config.GetConfig()
-	for _, mapping := range cfg.Registries {
-		if mapping.AuthHost == "" {
-			continue
-		}
-		authHeader = strings.ReplaceAll(authHeader, "https://"+mapping.AuthHost, proxyToken)
-	}
-	authHeader = strings.ReplaceAll(authHeader, "https://auth.docker.io/token", proxyToken)
-	authHeader = strings.ReplaceAll(authHeader, "https://auth.docker.io", "http://"+proxyHost)
-
-	return authHeader
-}
+// Authentication challenges are returned unchanged. Registry pull handlers use
+// anonymous upstream auth and do not expose a transparent private-registry flow.
 
 // handleMultiRegistryRequest 处理多Registry请求
 func handleMultiRegistryRequest(c *gin.Context, registryDomain, remainingPath string) {
@@ -563,6 +658,10 @@ func handleUpstreamManifestRequest(c *gin.Context, imageRef, reference string, m
 
 // handleUpstreamBlobRequest 处理上游Registry的blob请求
 func handleUpstreamBlobRequest(c *gin.Context, imageRef, digest string, mapping config.RegistryMapping) {
+	if rejectUnsupportedBlobRange(c) {
+		return
+	}
+
 	digestRef, err := name.NewDigest(fmt.Sprintf("%s@%s", imageRef, digest))
 	if err != nil {
 		fmt.Printf("解析digest引用失败: %v\n", err)
@@ -585,6 +684,15 @@ func handleUpstreamBlobRequest(c *gin.Context, imageRef, digest string, mapping 
 		return
 	}
 
+	c.Header("Content-Type", "application/octet-stream")
+	c.Header("Content-Length", fmt.Sprintf("%d", size))
+	c.Header("Docker-Content-Digest", digest)
+	c.Header("Accept-Ranges", "none")
+	if c.Request.Method == http.MethodHead {
+		c.Status(http.StatusOK)
+		return
+	}
+
 	reader, err := layer.Compressed()
 	if err != nil {
 		fmt.Printf("获取layer内容失败: %v\n", err)
@@ -592,10 +700,6 @@ func handleUpstreamBlobRequest(c *gin.Context, imageRef, digest string, mapping 
 		return
 	}
 	defer reader.Close()
-
-	c.Header("Content-Type", "application/octet-stream")
-	c.Header("Content-Length", fmt.Sprintf("%d", size))
-	c.Header("Docker-Content-Digest", digest)
 
 	c.Status(http.StatusOK)
 	if _, err := io.Copy(c.Writer, reader); err != nil {
@@ -620,28 +724,14 @@ func handleUpstreamTagsRequest(c *gin.Context, imageRef string, mapping config.R
 		return
 	}
 
-	response := map[string]interface{}{
-		"name": strings.TrimPrefix(imageRef, mapping.Upstream+"/"),
-		"tags": tags,
-	}
-
-	c.JSON(http.StatusOK, response)
+	writeTagListResponse(c, strings.TrimPrefix(imageRef, mapping.Upstream+"/"), tags)
 }
 
-// createUpstreamOptions 创建上游Registry选项
-func createUpstreamOptions(mapping config.RegistryMapping) []remote.Option {
-	options := []remote.Option{
+// createUpstreamOptions creates anonymous upstream Registry options.
+func createUpstreamOptions(_ config.RegistryMapping) []remote.Option {
+	return []remote.Option{
 		remote.WithAuth(authn.Anonymous),
 		remote.WithUserAgent("hubproxy/go-containerregistry"),
 		remote.WithTransport(utils.GetGlobalHTTPClient().Transport),
 	}
-
-	// 预留将来不同Registry的差异化认证逻辑扩展点
-	switch mapping.AuthType {
-	case "github":
-	case "google":
-	case "quay":
-	}
-
-	return options
 }

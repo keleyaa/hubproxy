@@ -63,6 +63,7 @@ curl "https://example.com/api/tags/library/nginx"
 - Configure `[access].whiteList` for public deployments
 - Ensure correct client IP behind reverse proxy — see [Reverse Proxy](/en/deployment/reverse-proxy/)
 - Anonymous upstream pulls — **private authenticated images cannot be pulled through HubProxy**
+- Blob HTTP `Range` / in-layer resume is unsupported and returns `416`; clients can still pull different layers in parallel
 
 ## Other environments
 

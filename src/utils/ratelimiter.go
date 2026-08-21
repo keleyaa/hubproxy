@@ -17,17 +17,34 @@ const (
 	MaxIPCacheSize  = 10000
 )
 
-// 可信反代
-var trustedProxyCIDRs = []string{
-	"127.0.0.0/8",
-	"10.0.0.0/8",
-	"172.16.0.0/12",
-	"192.168.0.0/16",
+// ConfigureTrustedProxies configures the reverse proxies permitted to supply client IP headers.
+func ConfigureTrustedProxies(router *gin.Engine) error {
+	return router.SetTrustedProxies(config.GetConfig().Server.TrustedProxies)
 }
 
-// ConfigureTrustedProxies 可信反代
-func ConfigureTrustedProxies(router *gin.Engine) {
-	_ = router.SetTrustedProxies(trustedProxyCIDRs)
+// IsTrustedProxyAddress reports whether remoteAddr belongs to a configured proxy.
+func IsTrustedProxyAddress(remoteAddr string) bool {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+
+	for _, trustedProxy := range config.GetConfig().Server.TrustedProxies {
+		if trustedIP := net.ParseIP(trustedProxy); trustedIP != nil {
+			if trustedIP.Equal(ip) {
+				return true
+			}
+			continue
+		}
+		if _, cidr, err := net.ParseCIDR(trustedProxy); err == nil && cidr.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 // IPRateLimiter IP限流器结构体

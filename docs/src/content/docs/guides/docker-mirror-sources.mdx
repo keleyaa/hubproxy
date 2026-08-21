@@ -44,9 +44,7 @@ enabled = true
 | `google` | GCR 认证端点 |
 | `quay` | Quay.io 认证端点 |
 
-:::note
-`authType` 用于匹配上游 token 认证地址，当前版本**不会**据此注入 GitHub Token 或 Google 服务账号。所有 Registry 拉取均使用匿名认证，且不转发客户端凭据，**无法**拉取需要认证的私有镜像。
-:::
+`authType` 仅用于标识上游 token 端点。HubProxy 使用匿名拉取，**不会**注入 GitHub Token 或 Google 服务账号，也不转发客户端凭据。**无法**拉取需要认证的私有镜像。
 
 ## 拉取路径格式
 
@@ -60,12 +58,7 @@ docker pull example.com/ghcr.io/owner/image:tag
 
 也支持 containerd 的 `ns` 查询参数识别已配置的 Registry。
 
-## 启用/禁用 Registry
-
-```toml
-[registries."quay.io"]
-enabled = false
-```
+禁用的 Registry 对镜像与 token 请求均返回 `404`，不会被静默路由到 Docker Hub。
 
 ## Token 与 Manifest 缓存
 
@@ -77,4 +70,4 @@ enabled = true
 defaultTTL = "20m"
 ```
 
-digest 引用缓存 24 小时，`latest` 等常用 tag 缓存 10 分钟，详见 [config.toml 参考](/configuration/reference/#tokencache)。
+匿名 `GET /token` 响应可以缓存。携带凭据相关请求头的请求会绕过缓存，且这些请求头不会转发到上游。

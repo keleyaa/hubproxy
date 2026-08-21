@@ -1,14 +1,17 @@
 package handlers
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
 	"hubproxy/config"
+	"hubproxy/utils"
 )
 
 func TestParseRegistryPath(t *testing.T) {
@@ -114,42 +117,226 @@ enabled = true
 	})
 }
 
-func TestRewriteAuthHeader(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.toml")
-	data := []byte(`
-[registries."quay.io"]
-upstream = "quay.io"
-authHost = "quay.io/v2/auth"
-enabled = true
+func TestCopyTokenRequestHeadersExcludesCredentials(t *testing.T) {
+	destination := make(http.Header)
+	source := http.Header{
+		"Accept":              []string{"application/json"},
+		"Authorization":       []string{"Bearer secret"},
+		"Cookie":              []string{"session=secret"},
+		"Proxy-Authorization": []string{"Basic secret"},
+		"User-Agent":          []string{"client-test"},
+	}
 
-[registries."ghcr.io"]
-upstream = "ghcr.io"
-authHost = "ghcr.io/token"
-enabled = true
-`)
-	if err := os.WriteFile(path, data, 0644); err != nil {
+	copyTokenRequestHeaders(destination, source)
+
+	if destination.Get("Accept") != "application/json" || destination.Get("User-Agent") != "client-test" {
+		t.Fatalf("safe headers were not copied: %#v", destination)
+	}
+	for _, header := range []string{"Authorization", "Cookie", "Proxy-Authorization"} {
+		if destination.Get(header) != "" {
+			t.Fatalf("credential header %s leaked upstream", header)
+		}
+	}
+}
+func TestCopyTokenResponseHeadersExcludesCookiesAndHopByHopHeaders(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	context, _ := gin.CreateTestContext(httptest.NewRecorder())
+	headers := http.Header{
+		"Content-Type": []string{"application/json"},
+		"Set-Cookie":   []string{"session=secret"},
+		"Connection":   []string{"X-Internal"},
+		"X-Internal":   []string{"private"},
+	}
+
+	copyTokenResponseHeaders(context, headers)
+
+	if got := context.Writer.Header().Get("Content-Type"); got != "application/json" {
+		t.Fatalf("Content-Type = %q", got)
+	}
+	for _, header := range []string{"Set-Cookie", "X-Internal"} {
+		if got := context.Writer.Header().Get(header); got != "" {
+			t.Fatalf("unsafe response header %s was forwarded: %q", header, got)
+		}
+	}
+}
+
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (fn roundTripperFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return fn(req)
+}
+
+func TestTokenCacheDoesNotReuseAuthenticatedResponses(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(configPath, nil, 0644); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("CONFIG_PATH", path)
+	t.Setenv("CONFIG_PATH", configPath)
 	if err := config.LoadConfig(); err != nil {
 		t.Fatal(err)
 	}
 
-	got := rewriteAuthHeader(`Bearer realm="https://quay.io/v2/auth",service="quay.io"`, "proxy.example.com")
-	want := `Bearer realm="http://proxy.example.com/token",service="quay.io"`
-	if got != want {
-		t.Fatalf("quay rewrite: got %q want %q", got, want)
+	utils.InitHTTPClients()
+	utils.GlobalCache = &utils.UniversalCache{}
+	utils.GetGlobalHTTPClient().Transport = roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		token := "anonymous"
+		if req.Header.Get("Authorization") != "" {
+			token = "authenticated"
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(`{"token":"` + token + `"}`)),
+		}, nil
+	})
+
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.GET("/token", ProxyDockerAuthGin)
+
+	first := httptest.NewRequest(http.MethodGet, "/token?service=registry.docker.io&scope=repository:library/nginx:pull", nil)
+	first.Header.Set("Authorization", "Bearer first-client-secret")
+	firstRecorder := httptest.NewRecorder()
+	router.ServeHTTP(firstRecorder, first)
+	if got := firstRecorder.Body.String(); got != `{"token":"anonymous"}` {
+		t.Fatalf("credentialed request forwarded a client credential upstream: %q", got)
 	}
 
-	got = rewriteAuthHeader(`Bearer realm="https://ghcr.io/token",service="ghcr.io"`, "proxy.example.com")
-	want = `Bearer realm="http://proxy.example.com/token",service="ghcr.io"`
-	if got != want {
-		t.Fatalf("ghcr rewrite: got %q want %q", got, want)
+	second := httptest.NewRequest(http.MethodGet, "/token?service=registry.docker.io&scope=repository:library/nginx:pull", nil)
+	secondRecorder := httptest.NewRecorder()
+	router.ServeHTTP(secondRecorder, second)
+	if got := secondRecorder.Body.String(); got != `{"token":"anonymous"}` {
+		t.Fatalf("anonymous request received cached credentialed token: %q", got)
+	}
+}
+
+func TestDisabledRegistryIsNotRoutedToDockerHub(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.toml")
+	configData := []byte("[registries.\"ghcr.io\"]\nupstream = \"ghcr.io\"\nenabled = false\n")
+	if err := os.WriteFile(configPath, configData, 0644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CONFIG_PATH", configPath)
+	if err := config.LoadConfig(); err != nil {
+		t.Fatal(err)
 	}
 
-	got = rewriteAuthHeader(`Bearer realm="https://auth.docker.io/token",service="registry.docker.io"`, "proxy.example.com")
-	want = `Bearer realm="http://proxy.example.com/token",service="registry.docker.io"`
-	if got != want {
-		t.Fatalf("docker hub rewrite: got %q want %q", got, want)
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Any("/v2/*path", ProxyDockerRegistryGin)
+	router.Any("/token", ProxyDockerAuthGin)
+
+	registryResponse := httptest.NewRecorder()
+	registryRequest := httptest.NewRequest(http.MethodGet, "/v2/ghcr.io/owner/image/manifests/latest", nil)
+	router.ServeHTTP(registryResponse, registryRequest)
+	if registryResponse.Code != http.StatusNotFound {
+		t.Fatalf("disabled registry response = %d, want 404", registryResponse.Code)
+	}
+
+	tokenResponse := httptest.NewRecorder()
+	tokenRequest := httptest.NewRequest(http.MethodGet, "/token?service=ghcr.io&scope=repository:owner/image:pull", nil)
+	router.ServeHTTP(tokenResponse, tokenRequest)
+	if tokenResponse.Code != http.StatusNotFound {
+		t.Fatalf("disabled registry token response = %d, want 404", tokenResponse.Code)
+	}
+}
+
+func TestDockerRegistryRejectsUnsupportedMethods(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Any("/v2/*path", ProxyDockerRegistryGin)
+
+	response := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/v2/library/nginx/manifests/latest", nil)
+	router.ServeHTTP(response, request)
+
+	if response.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusMethodNotAllowed)
+	}
+	if got := response.Header().Get("Allow"); got != "GET, HEAD" {
+		t.Fatalf("Allow = %q", got)
+	}
+}
+
+func TestRejectUnsupportedBlobRange(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	context, _ := gin.CreateTestContext(httptest.NewRecorder())
+	context.Request = httptest.NewRequest(http.MethodGet, "/v2/library/nginx/blobs/sha256:abc", nil)
+	context.Request.Header.Set("Range", "bytes=0-99")
+
+	if !rejectUnsupportedBlobRange(context) {
+		t.Fatal("range request was not rejected")
+	}
+	if context.Writer.Status() != http.StatusRequestedRangeNotSatisfiable {
+		t.Fatalf("status = %d, want %d", context.Writer.Status(), http.StatusRequestedRangeNotSatisfiable)
+	}
+	if got := context.Writer.Header().Get("Accept-Ranges"); got != "none" {
+		t.Fatalf("Accept-Ranges = %q", got)
+	}
+}
+
+func TestPaginateRegistryTags(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	tags := []string{"v1", "v2", "v3"}
+
+	context, _ := gin.CreateTestContext(httptest.NewRecorder())
+	context.Request = httptest.NewRequest(http.MethodGet, "/v2/library/nginx/tags/list?n=2", nil)
+	page, next, err := paginateRegistryTags(context, tags)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(page, ","); got != "v1,v2" || next != "v2" {
+		t.Fatalf("first page = %q, next = %q", got, next)
+	}
+
+	context, _ = gin.CreateTestContext(httptest.NewRecorder())
+	context.Request = httptest.NewRequest(http.MethodGet, "/v2/library/nginx/tags/list?n=2&last=v2", nil)
+	page, next, err = paginateRegistryTags(context, tags)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(page, ","); got != "v3" || next != "" {
+		t.Fatalf("second page = %q, next = %q", got, next)
+	}
+
+	context, _ = gin.CreateTestContext(httptest.NewRecorder())
+	context.Request = httptest.NewRequest(http.MethodGet, "/v2/library/nginx/tags/list?last=v2", nil)
+	page, next, err = paginateRegistryTags(context, tags)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(page, ","); got != "v3" || next != "" {
+		t.Fatalf("cursor-only page = %q, next = %q", got, next)
+	}
+}
+
+func TestTokenCacheOnlyAcceptsSafeHeaders(t *testing.T) {
+	request := httptest.NewRequest(http.MethodGet, "/token?service=registry.docker.io", nil)
+	request.Header.Set("X-Api-Key", "secret")
+	if isCacheableTokenRequest(request) {
+		t.Fatal("request with an unknown identity header was cacheable")
+	}
+
+	request = httptest.NewRequest(http.MethodGet, "/token?service=registry.docker.io", nil)
+	request.Header.Set("X-Forwarded-For", "203.0.113.10")
+	if !isCacheableTokenRequest(request) {
+		t.Fatal("request with a forwarding header was unexpectedly not cacheable")
+	}
+}
+
+func TestDockerTokenRejectsNonGetMethods(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Any("/token", ProxyDockerAuthGin)
+
+	response := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/token", nil)
+	router.ServeHTTP(response, request)
+
+	if response.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusMethodNotAllowed)
+	}
+	if got := response.Header().Get("Allow"); got != http.MethodGet {
+		t.Fatalf("Allow = %q", got)
 	}
 }
