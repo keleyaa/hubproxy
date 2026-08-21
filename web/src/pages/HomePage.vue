@@ -86,7 +86,7 @@ function onOpen() {
 <template>
   <div class="mx-auto max-w-3xl">
     <PageHero
-      eyebrow="面向开发者和运维人员的加速服务"
+      eyebrow="Acceleration Service"
       title="HubProxy"
       subtitle="GitHub 文件加速 · Docker 镜像加速 · Hugging Face 资源"
       gradient
@@ -116,7 +116,7 @@ function onOpen() {
 
       <Transition name="fade" mode="out-in">
         <p v-if="error" key="error" class="text-center text-destructive">{{ error }}</p>
-        <div v-else-if="output" key="output" class="space-y-4 pt-2">
+        <div v-else-if="output" key="output" class="space-y-4 pt-2" aria-live="polite">
           <div class="flex items-center justify-center gap-2 font-medium text-primary">
             <Check class="size-4" />
             加速链接已生成
@@ -140,7 +140,7 @@ function onOpen() {
 
     <section class="space-y-6 pt-12">
       <div class="space-y-1 text-center">
-        <h2 class="text-sm font-semibold tracking-[0.16em] text-muted-foreground uppercase">
+        <h2 class="section-kicker">
           Docker 镜像加速
         </h2>
         <p class="text-muted-foreground">

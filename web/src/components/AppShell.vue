@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
-import { Container, Github, Menu, Rocket, Search, X, Zap } from 'lucide-vue-next'
+import { Container, Github, Menu, Rocket, Search, X } from 'lucide-vue-next'
 import Button from '@/components/ui/Button.vue'
 import ThemeToggle from '@/components/ThemeToggle.vue'
 
@@ -48,12 +48,10 @@ onMounted(() => {
       <div class="mx-auto flex h-[4.25rem] max-w-6xl items-center justify-between gap-3 px-5 sm:px-8">
         <RouterLink
           to="/"
-          class="flex items-center gap-3 font-display text-lg font-semibold tracking-tight transition-opacity hover:opacity-80"
+          class="flex items-center gap-3 font-display text-lg font-semibold transition-opacity hover:opacity-80"
           @click="closeMenu"
         >
-          <span class="brand-mark flex size-9 items-center justify-center rounded-lg">
-            <Zap class="size-[18px]" />
-          </span>
+          <img src="/hubproxy-logo.svg?v=2" alt="HubProxy" class="size-9 drop-shadow-sm" />
           <span>HubProxy</span>
         </RouterLink>
 

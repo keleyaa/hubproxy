@@ -106,29 +106,32 @@ async function onBatchSubmit() {
       eyebrow="Offline Image"
       title="离线镜像"
       subtitle="流式下载，兼容 docker load，支持多架构。"
+      compact
     />
 
-    <section class="field-block">
-      <h2 class="text-center text-sm font-semibold tracking-[0.16em] text-muted-foreground uppercase">
+    <section class="surface-panel field-block">
+      <h2 class="section-kicker text-center">
         单镜像
       </h2>
 
       <Transition name="fade" mode="out-in">
         <p v-if="singleError" key="error" class="text-center text-destructive">{{ singleError }}</p>
-        <p v-else-if="singleStatus" key="status" class="flex items-center justify-center gap-2 text-muted-foreground">
+        <p v-else-if="singleStatus" key="status" class="flex items-center justify-center gap-2 text-muted-foreground" aria-live="polite">
           <Loader2 v-if="singleLoading" class="size-4 animate-spin" />
           {{ singleStatus }}
         </p>
       </Transition>
 
-      <label class="block space-y-1.5">
-        <span>镜像名称</span>
-        <Input v-model="singleImage" placeholder="nginx 或 user/app:tag" />
-      </label>
-      <label class="block space-y-1.5">
-        <span>目标架构（可选）</span>
-        <Input v-model="singlePlatform" placeholder="linux/amd64" />
-      </label>
+      <div class="grid gap-4 sm:grid-cols-2">
+        <label class="block space-y-1.5">
+          <span>镜像名称</span>
+          <Input v-model="singleImage" placeholder="nginx 或 user/app:tag" />
+        </label>
+        <label class="block space-y-1.5">
+          <span>目标架构（可选）</span>
+          <Input v-model="singlePlatform" placeholder="linux/amd64" />
+        </label>
+      </div>
       <div class="flex items-center justify-between py-1">
         <span>压缩层</span>
         <Switch v-model:checked="singleCompressed" />
@@ -139,30 +142,32 @@ async function onBatchSubmit() {
       </Button>
     </section>
 
-    <section class="section-gap field-block">
-      <h2 class="text-center text-sm font-semibold tracking-[0.16em] text-muted-foreground uppercase">
+    <section class="surface-panel field-block mt-6">
+      <h2 class="section-kicker text-center">
         批量下载
       </h2>
 
       <Transition name="fade" mode="out-in">
         <p v-if="batchError" key="error" class="text-center text-destructive">{{ batchError }}</p>
-        <p v-else-if="batchStatus" key="status" class="flex items-center justify-center gap-2 text-muted-foreground">
+        <p v-else-if="batchStatus" key="status" class="flex items-center justify-center gap-2 text-muted-foreground" aria-live="polite">
           <Loader2 v-if="batchLoading" class="size-4 animate-spin" />
           {{ batchStatus }}
         </p>
       </Transition>
 
-      <label class="block space-y-1.5">
-        <span>镜像列表</span>
-        <Textarea
-          v-model="batchText"
-          placeholder="alpine&#10;redis:alpine&#10;user/app:1.0"
-        />
-      </label>
-      <label class="block space-y-1.5">
-        <span>目标架构（可选）</span>
-        <Input v-model="batchPlatform" placeholder="linux/amd64" />
-      </label>
+      <div class="grid gap-4 sm:grid-cols-2">
+        <label class="block space-y-1.5 sm:col-span-2">
+          <span>镜像列表</span>
+          <Textarea
+            v-model="batchText"
+            placeholder="alpine&#10;redis:alpine&#10;user/app:1.0"
+          />
+        </label>
+        <label class="block space-y-1.5 sm:col-span-2">
+          <span>目标架构（可选）</span>
+          <Input v-model="batchPlatform" placeholder="linux/amd64" />
+        </label>
+      </div>
       <div class="flex items-center justify-between py-1">
         <span>压缩层</span>
         <Switch v-model:checked="batchCompressed" />

@@ -1,7 +1,7 @@
 ﻿<script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ChevronLeft, ChevronRight, Copy, Loader2, Search } from 'lucide-vue-next'
+import { ChevronLeft, ChevronRight, Copy, Download, Loader2, Search, Star } from 'lucide-vue-next'
 import {
   fetchTags,
   searchImages,
@@ -220,15 +220,16 @@ watch(
 </script>
 
 <template>
-  <div>
+  <div class="mx-auto max-w-3xl">
     <PageHero
       eyebrow="Docker Hub"
       title="镜像搜索"
       subtitle="检索官方与社区镜像，查看标签与架构，一键复制拉取命令。"
+      compact
     />
 
     <Transition name="fade" mode="out-in">
-      <div v-if="!selected" key="search" class="mx-auto max-w-3xl space-y-6">
+      <div v-if="!selected" key="search" class="surface-panel space-y-6">
         <div class="flex flex-col gap-3 sm:flex-row">
           <Input
             v-model="query"
@@ -246,16 +247,17 @@ watch(
         <p
           v-if="searchError"
           class="text-center text-destructive"
+          aria-live="polite"
         >
           {{ searchError }}
         </p>
 
-        <div v-if="searching" class="space-y-3">
+        <div v-if="searching" class="space-y-3" aria-live="polite">
           <div v-for="i in 3" :key="i" class="h-16 animate-pulse rounded-xl bg-muted" />
         </div>
 
         <div v-else-if="hasResults" class="space-y-2">
-          <p class="text-center text-muted-foreground">
+          <p class="text-center text-muted-foreground" aria-live="polite">
             共 {{ resultCount }} 条结果
             <template v-if="totalPages > 1"> · 第 {{ resultsPage }} / {{ totalPages }} 页</template>
           </p>
@@ -264,27 +266,26 @@ watch(
               v-for="item in results"
               :key="`${item.namespace}/${item.name}`"
               type="button"
-              class="w-full py-4 text-left transition-colors duration-150 hover:text-primary"
+              class="search-result-row"
               @click="loadTagPage(item, 1)"
             >
-              <div class="mb-1 flex flex-wrap items-center gap-2">
-                <span class="text-base font-medium">{{ item.displayName }}</span>
-                <span
-                  v-if="item.raw.is_official"
-                  class="rounded-full bg-primary/12 px-2 py-0.5 text-[11px] text-primary"
-                >官方</span>
-                <span
-                  v-if="item.raw.star_count"
-                  class="text-xs text-muted-foreground"
-                >★ {{ formatNumber(item.raw.star_count) }}</span>
-                <span
-                  v-if="item.raw.pull_count"
-                  class="text-xs text-muted-foreground"
-                >⬇ {{ formatNumber(item.raw.pull_count) }}</span>
+              <div class="search-result-row__header">
+                <div class="search-result-row__title">
+                  <span class="search-result-row__name">{{ item.displayName }}</span>
+                  <span
+                    v-if="item.raw.is_official"
+                    class="rounded-full bg-primary/12 px-2 py-0.5 text-[11px] text-primary"
+                  >官方</span>
+                </div>
+                <ChevronRight class="search-result-row__chevron" aria-hidden="true" />
               </div>
-              <p class="line-clamp-2 text-muted-foreground">
+              <p class="search-result-row__description line-clamp-2">
                 {{ item.raw.short_description || '暂无描述' }}
               </p>
+              <div class="search-result-row__meta">
+                <span v-if="item.raw.star_count"><Star class="size-3.5" /> {{ formatNumber(item.raw.star_count) }} 收藏</span>
+                <span v-if="item.raw.pull_count"><Download class="size-3.5" /> {{ formatNumber(item.raw.pull_count) }} 拉取</span>
+              </div>
             </button>
           </div>
           <div v-if="totalPages > 1" class="flex items-center justify-center gap-1.5 pt-2">
@@ -307,9 +308,10 @@ watch(
             </Button>
           </div>
         </div>
+        <p v-else class="py-10 text-center text-muted-foreground">输入关键词开始搜索</p>
       </div>
 
-      <div v-else key="tags" class="mx-auto max-w-3xl space-y-6">
+      <div v-else key="tags" class="surface-panel space-y-6">
         <button
           type="button"
           class="text-muted-foreground transition-colors hover:text-primary"
@@ -320,7 +322,7 @@ watch(
 
         <div class="space-y-2 text-center">
           <div class="flex flex-wrap items-center justify-center gap-2">
-            <h2 class="text-2xl font-semibold tracking-tight sm:text-3xl">{{ selected.fullRepoName }}</h2>
+            <h2 class="text-2xl font-semibold sm:text-3xl">{{ selected.fullRepoName }}</h2>
             <span
               v-if="selected.raw.is_official"
               class="rounded-full bg-primary/12 px-2 py-0.5 text-[11px] text-primary"
@@ -330,7 +332,7 @@ watch(
             {{ selected.raw.short_description || '暂无描述' }}
           </p>
           <Transition name="fade">
-            <p v-if="copyHint" class="text-muted-foreground">{{ copyHint }}</p>
+            <p v-if="copyHint" class="text-muted-foreground" aria-live="polite">{{ copyHint }}</p>
           </Transition>
         </div>
 
@@ -361,8 +363,8 @@ watch(
           </div>
         </div>
 
-        <p v-if="tagsError" class="text-center text-destructive">{{ tagsError }}</p>
-        <div v-else-if="tagsLoading" class="space-y-3">
+        <p v-if="tagsError" class="text-center text-destructive" aria-live="polite">{{ tagsError }}</p>
+        <div v-else-if="tagsLoading" class="space-y-3" aria-live="polite">
           <div v-for="i in 5" :key="i" class="h-14 animate-pulse rounded-xl bg-muted" />
         </div>
         <p v-else-if="displayTags.length === 0" class="text-center text-muted-foreground">
@@ -372,9 +374,9 @@ watch(
           <div
             v-for="{ tag, archs, size } in displayTags"
             :key="tag.name"
-            class="flex items-start justify-between gap-3 py-4"
+            class="flex flex-col items-start justify-between gap-3 rounded-lg px-2 py-4 transition-colors duration-150 hover:bg-accent/40 sm:flex-row sm:items-start"
           >
-            <div class="min-w-0 space-y-1.5">
+            <div class="min-w-0 w-full space-y-1.5">
               <p class="truncate text-base font-medium">{{ tag.name }}</p>
               <p class="text-xs text-muted-foreground">
                 <template v-if="size">{{ size }} · </template>
@@ -388,7 +390,7 @@ watch(
                 >{{ arch }}</span>
               </div>
             </div>
-            <Button variant="outline" size="sm" class="shrink-0" @click="copyPull(tag.name)">
+            <Button variant="outline" size="sm" class="w-full shrink-0 sm:w-auto" @click="copyPull(tag.name)">
               <Copy class="size-4" />
               复制
             </Button>
