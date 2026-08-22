@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -46,6 +47,81 @@ func performRequest(router http.Handler, method, path, body string) *httptest.Re
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	return w
+}
+
+func TestRedactSensitiveAccessLogValue(t *testing.T) {
+	const gistID = "0123456789abcdef0123456789abcdef"
+
+	for _, test := range []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{
+			name:  "Gist API resource",
+			input: "/https://api.github.com/gists/" + gistID,
+			want:  "/https://api.github.com/gists/[redacted]",
+		},
+		{
+			name:  "Gist web resource",
+			input: "/https://gist.github.com/user/" + gistID + "/raw/file.txt",
+			want:  "/https://gist.github.com/[redacted]",
+		},
+		{
+			name:  "Gist raw resource",
+			input: "/https://gist.githubusercontent.com/user/" + gistID + "/raw/main/file.txt",
+			want:  "/https://gist.githubusercontent.com/[redacted]",
+		},
+		{
+			name:  "ordinary GitHub URL remains useful",
+			input: "/https://api.github.com/repos/keleyaa/hubproxy/releases/latest",
+			want:  "/https://api.github.com/repos/keleyaa/hubproxy/releases/latest",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := redactSensitiveAccessLogValue(test.input); got != test.want {
+				t.Fatalf("redactSensitiveAccessLogValue(%q) = %q, want %q", test.input, got, test.want)
+			}
+		})
+	}
+}
+
+func TestAccessLoggerRedactsGistIdentifierAndQuery(t *testing.T) {
+	const gistID = "0123456789abcdef0123456789abcdef"
+
+	previousWriter := gin.DefaultWriter
+	var logs bytes.Buffer
+	gin.DefaultWriter = &logs
+	t.Cleanup(func() {
+		gin.DefaultWriter = previousWriter
+	})
+
+	router := gin.New()
+	router.Use(accessLogMiddleware())
+	router.PATCH("/*path", func(c *gin.Context) {
+		c.Status(http.StatusNoContent)
+	})
+
+	request := httptest.NewRequest(http.MethodPatch, "/https://api.github.com/gists/"+gistID+"?access_token=must-not-appear", nil)
+	request.RemoteAddr = "198.51.100.24:12345"
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+
+	if response.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusNoContent)
+	}
+
+	logOutput := logs.String()
+	for _, forbidden := range []string{gistID, "access_token", "must-not-appear"} {
+		if strings.Contains(logOutput, forbidden) {
+			t.Fatalf("access log leaked %q: %s", forbidden, logOutput)
+		}
+	}
+	for _, expected := range []string{"[redacted]", "198.51.100.24", "PATCH", "204"} {
+		if !strings.Contains(logOutput, expected) {
+			t.Fatalf("access log missing %q: %s", expected, logOutput)
+		}
+	}
 }
 
 func TestReadyRoute(t *testing.T) {

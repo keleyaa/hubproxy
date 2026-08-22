@@ -109,6 +109,8 @@ https://example.com
 
 Sub-Store 会自行拼成 `https://example.com/https://api.github.com/gists...`。此功能适合自托管或已经限制入口访问的实例；公开服务不应要求他人把 GitHub 令牌交给不受信任的代理。
 
+HubProxy 自身的访问日志会省略查询参数，并隐藏 Gist 标识。反向代理、CDN/WAF 与日志采集平台仍需单独确认：不要记录 `Authorization` 请求头或未经脱敏的完整请求 URI。
+
 ## 相关文档
 
 - [Hugging Face 加速](/guides/huggingface/)

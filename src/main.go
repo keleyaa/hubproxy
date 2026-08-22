@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"regexp"
 	"strings"
 	"time"
 
@@ -29,6 +30,12 @@ var (
 
 var Version = "dev"
 
+var sensitiveGistLogPathPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)(api\.github\.com/gists)/.+`),
+	regexp.MustCompile(`(?i)(gist\.github\.com)/.+`),
+	regexp.MustCompile(`(?i)(gist\.githubusercontent\.com)/.+`),
+}
+
 func init() {
 	for ext, typ := range map[string]string{
 		".js":    "application/javascript; charset=utf-8",
@@ -47,6 +54,34 @@ func contentTypeFor(filename string) string {
 		return ct
 	}
 	return "application/octet-stream"
+}
+
+func redactSensitiveAccessLogValue(value string) string {
+	for _, pattern := range sensitiveGistLogPathPatterns {
+		value = pattern.ReplaceAllString(value, "${1}/[redacted]")
+	}
+	return value
+}
+
+func redactedAccessLogFormatter(param gin.LogFormatterParams) string {
+	return fmt.Sprintf(
+		"[GIN] %v | %3d | %13v | %15s | %-7s %#v\n%s",
+		param.TimeStamp.Format("2006/01/02 - 15:04:05"),
+		param.StatusCode,
+		param.Latency,
+		param.ClientIP,
+		param.Method,
+		redactSensitiveAccessLogValue(param.Path),
+		redactSensitiveAccessLogValue(param.ErrorMessage),
+	)
+}
+
+func accessLogMiddleware() gin.HandlerFunc {
+	return gin.LoggerWithConfig(gin.LoggerConfig{
+		Formatter:       redactedAccessLogFormatter,
+		SkipPaths:       []string{"/ready"},
+		SkipQueryString: true,
+	})
 }
 
 func serveEmbedFile(c *gin.Context, filename string) {
@@ -115,9 +150,7 @@ func registerFrontendRoutes(router *gin.Engine, enabled bool) {
 func buildRouter(cfg *config.AppConfig) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
-	router.Use(gin.LoggerWithConfig(gin.LoggerConfig{
-		SkipPaths: []string{"/ready"},
-	}))
+	router.Use(accessLogMiddleware())
 	if err := utils.ConfigureTrustedProxies(router); err != nil {
 		panic(fmt.Sprintf("配置可信反向代理失败: %v", err))
 	}

@@ -109,6 +109,8 @@ https://example.com
 
 Sub-Store constructs `https://example.com/https://api.github.com/gists...` itself. Use this only with a self-hosted or access-restricted instance; never ask users to send a GitHub token through a proxy they do not trust.
 
+HubProxy's own access log omits query strings and redacts Gist identifiers. Review reverse proxies, CDNs/WAFs, and log collectors separately: they must not record `Authorization` headers or unredacted full request URIs.
+
 ## Related
 
 - [Hugging Face Acceleration](/en/guides/huggingface/)
