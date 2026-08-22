@@ -233,6 +233,8 @@ watch(
         <div class="flex flex-col gap-3 sm:flex-row">
           <Input
             v-model="query"
+            id="image-search"
+            name="image-search"
             class="sm:flex-1"
             placeholder="例如 nginx、redis、library/ubuntu"
             @keydown.enter="onSearch"
@@ -337,7 +339,13 @@ watch(
         </div>
 
         <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
-          <Input v-model="tagFilter" class="sm:flex-1" placeholder="筛选当前页标签..." />
+          <Input
+            v-model="tagFilter"
+            id="tag-filter"
+            name="tag-filter"
+            class="sm:flex-1"
+            placeholder="筛选当前页标签..."
+          />
           <div class="flex items-center gap-1.5">
             <Button
               variant="outline"

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -81,6 +82,7 @@ const (
 	maxCacheSize       = 1000
 	maxPaginationCache = 200
 	cacheTTL           = 30 * time.Minute
+	maxPageSize        = 100
 )
 
 type Cache struct {
@@ -125,6 +127,12 @@ func (c *Cache) SetWithTTL(key string, data interface{}, ttl time.Duration) {
 
 	if len(c.data) >= c.maxSize {
 		c.cleanupExpiredLocked()
+		if len(c.data) >= c.maxSize {
+			for key := range c.data {
+				delete(c.data, key)
+				break
+			}
+		}
 	}
 
 	c.data[key] = cacheEntry{
@@ -230,7 +238,11 @@ func searchDockerHubWithDepth(ctx context.Context, query string, page, pageSize 
 
 	fullURL = fullURL + "?" + params.Encode()
 
-	resp, err := utils.GetSearchHTTPClient().Get(fullURL)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, fullURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("创建Docker Hub请求失败: %v", err)
+	}
+	resp, err := utils.GetSearchHTTPClient().Do(request)
 	if err != nil {
 		return nil, fmt.Errorf("请求Docker Hub API失败: %v", err)
 	}
@@ -343,7 +355,7 @@ func getRepositoryTags(ctx context.Context, namespace, name string, page, pageSi
 		pageSize = 100
 	}
 
-	cacheKey := fmt.Sprintf("tags:%s:%s:page_%d", namespace, name, page)
+	cacheKey := buildTagsCacheKey(namespace, name, page, pageSize)
 	if cached, ok := searchCache.Get(cacheKey); ok {
 		result := cached.(TagPageResult)
 		return result.Tags, result.HasMore, nil
@@ -380,10 +392,26 @@ func fetchTagPage(ctx context.Context, url string, maxRetries int) (*struct {
 
 	for retry := 0; retry < maxRetries; retry++ {
 		if retry > 0 {
-			time.Sleep(time.Duration(retry) * 500 * time.Millisecond)
+			timer := time.NewTimer(time.Duration(retry) * 500 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				if !timer.Stop() {
+					select {
+					case <-timer.C:
+					default:
+					}
+				}
+				return nil, ctx.Err()
+			case <-timer.C:
+			}
 		}
 
-		resp, err := utils.GetSearchHTTPClient().Get(url)
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if err != nil {
+			lastErr = err
+			return nil, fmt.Errorf("创建请求失败: %v", err)
+		}
+		resp, err := utils.GetSearchHTTPClient().Do(request)
 		if err != nil {
 			lastErr = err
 			if isRetryableError(err) && retry < maxRetries-1 {
@@ -436,19 +464,36 @@ func fetchTagPage(ctx context.Context, url string, maxRetries int) (*struct {
 	return nil, lastErr
 }
 
+func buildTagsCacheKey(namespace, name string, page, pageSize int) string {
+	return fmt.Sprintf("tags:%s:%s:page_%d:size_%d", namespace, name, page, pageSize)
+}
+
 func parsePaginationParams(c *gin.Context, defaultPageSize int) (page, pageSize int) {
 	page = 1
 	pageSize = defaultPageSize
 
 	if p := c.Query("page"); p != "" {
-		if _, err := fmt.Sscanf(p, "%d", &page); err != nil {
+		parsed, err := strconv.Atoi(p)
+		if err != nil {
 			fmt.Printf("解析page参数失败: %v\n", err)
+		} else if parsed < 1 {
+			fmt.Printf("解析page参数失败: 必须大于0\n")
+		} else {
+			page = parsed
 		}
 	}
 	if ps := c.Query("page_size"); ps != "" {
-		if _, err := fmt.Sscanf(ps, "%d", &pageSize); err != nil {
+		parsed, err := strconv.Atoi(ps)
+		if err != nil {
 			fmt.Printf("解析page_size参数失败: %v\n", err)
+		} else if parsed < 1 {
+			fmt.Printf("解析page_size参数失败: 必须大于0\n")
+		} else {
+			pageSize = parsed
 		}
+	}
+	if pageSize > maxPageSize {
+		pageSize = maxPageSize
 	}
 
 	return page, pageSize

@@ -55,7 +55,7 @@ HubProxy 是完全自托管的代理服务，数据与带宽由你自己控制�
 <details>
 <summary>如何验证服务是否正常？</summary>
 
-访问 `https://example.com/ready`，正常时返回 `{"ready":true,"service":"hubproxy",...}`，包含 `version` 与 `uptime_sec` 字段。该路径**会计入** IP 限流，避免高频轮询。
+访问 `https://example.com/ready`，正常时返回 `{"ready":true,"service":"hubproxy",...}`，包含 `version` 与 `uptime_sec` 字段。该路径不计入 IP 限流；API 与代理请求仍受限流保护。
 
 </details>
 

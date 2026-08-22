@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -9,6 +10,24 @@ import (
 	"github.com/gin-gonic/gin"
 	"hubproxy/config"
 )
+
+func TestRateLimitMiddlewareExemptsHealthAndStaticLogo(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	limiter := &IPRateLimiter{}
+	router := gin.New()
+	router.Use(RateLimitMiddleware(limiter))
+	router.GET("/ready", func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	router.GET("/hubproxy-logo.svg", func(c *gin.Context) { c.Status(http.StatusNoContent) })
+
+	for _, path := range []string{"/ready", "/hubproxy-logo.svg"} {
+		response := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, path, nil)
+		router.ServeHTTP(response, request)
+		if response.Code != http.StatusNoContent {
+			t.Fatalf("%s status = %d, want %d", path, response.Code, http.StatusNoContent)
+		}
+	}
+}
 
 func TestExtractIPFromAddress(t *testing.T) {
 	if got := extractIPFromAddress("127.0.0.1:5000"); got != "127.0.0.1" {

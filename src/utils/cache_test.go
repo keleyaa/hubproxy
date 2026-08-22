@@ -37,6 +37,15 @@ func TestExtractTTLFromResponse(t *testing.T) {
 	if ttl := ExtractTTLFromResponse([]byte(`{}`)); ttl != 30*time.Minute {
 		t.Fatalf("default TTL = %s", ttl)
 	}
+	if ttl := ExtractTTLFromResponse([]byte(`{"expires_in":300}`)); ttl != 0 {
+		t.Fatalf("short-lived token TTL = %s, want 0", ttl)
+	}
+	if ttl := ExtractTTLFromResponse([]byte(`{"expires_in":0}`)); ttl != 0 {
+		t.Fatalf("expired token TTL = %s, want 0", ttl)
+	}
+	if ttl := ExtractTTLFromResponse([]byte(`{"expires_in":600}`)); ttl != 5*time.Minute {
+		t.Fatalf("token TTL = %s, want 5m", ttl)
+	}
 }
 
 func TestBuildCacheKeyStable(t *testing.T) {

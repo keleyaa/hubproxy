@@ -25,7 +25,7 @@ description: HubProxy 配置文件完整参考。
 | `requestLimit` | int | `500` | 每 IP 每周期允许请求数 |
 | `periodHours` | float | `3.0` | 限流周期（小时） |
 
-IPv4 按完整 IP 计数，IPv6 按 `/64` 网段计数。仅前端静态路由（`/`、`/images`、`/search`、`/favicon.ico`、`/assets/*`）不计入限流；`/ready`、API 与代理请求均会计入。
+IPv4 按完整 IP 计数，IPv6 按 `/64` 网段计数。前端静态路由与元数据（`/`、`/images`、`/search`、`/favicon.ico`、`/hubproxy-logo.svg`、`/robots.txt`、`/llms.txt`、`/assets/*`）以及 `/ready` 不计入限流；API 与代理请求会计入。
 
 :::note
 Docker 拉取一个镜像会请求多个 layer，每个 HTTP 请求均消耗限流配额。
@@ -96,7 +96,7 @@ Manifest 缓存 TTL 规则：
 
 | 路径 | 说明 |
 |------|------|
-| `GET /ready` | 健康检查，返回 `ready`、`version`、`uptime_sec` 等（**计入** IP 限流） |
+| `GET /ready` | 健康检查，返回 `ready`、`version`、`uptime_sec` 等（不计入 IP 限流） |
 | `GET /api/search?q=...` | Docker Hub 镜像搜索 |
 | `GET /api/tags/:namespace/:name` | 镜像标签列表 |
 | `GET /api/image/info?image=...` | 镜像元信息 |

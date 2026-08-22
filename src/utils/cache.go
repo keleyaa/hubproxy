@@ -96,16 +96,17 @@ func GetManifestTTL(reference string) time.Duration {
 // ExtractTTLFromResponse 从响应中智能提取TTL
 func ExtractTTLFromResponse(responseBody []byte) time.Duration {
 	var tokenResp struct {
-		ExpiresIn int `json:"expires_in"`
+		ExpiresIn *int `json:"expires_in"`
 	}
 
 	defaultTTL := 30 * time.Minute
 
-	if json.Unmarshal(responseBody, &tokenResp) == nil && tokenResp.ExpiresIn > 0 {
-		safeTTL := time.Duration(tokenResp.ExpiresIn-300) * time.Second
-		if safeTTL > 5*time.Minute {
+	if json.Unmarshal(responseBody, &tokenResp) == nil && tokenResp.ExpiresIn != nil {
+		safeTTL := time.Duration(*tokenResp.ExpiresIn-300) * time.Second
+		if safeTTL > 0 {
 			return safeTTL
 		}
+		return 0
 	}
 
 	return defaultTTL

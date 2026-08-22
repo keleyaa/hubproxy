@@ -436,7 +436,9 @@ func proxyDockerAuthWithCache(c *gin.Context) {
 
 	if recorder.statusCode == 200 && len(recorder.body) > 0 {
 		ttl := utils.ExtractTTLFromResponse(recorder.body)
-		utils.GlobalCache.SetToken(cacheKey, string(recorder.body), ttl)
+		if ttl > 0 {
+			utils.GlobalCache.SetToken(cacheKey, string(recorder.body), ttl)
+		}
 	}
 
 	c.Writer = recorder.ResponseWriter

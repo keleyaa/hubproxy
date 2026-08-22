@@ -123,18 +123,18 @@ async function onBatchSubmit() {
       </Transition>
 
       <div class="grid gap-4 sm:grid-cols-2">
-        <label class="block space-y-1.5">
+        <label for="single-image" class="block space-y-1.5">
           <span>镜像名称</span>
-          <Input v-model="singleImage" placeholder="nginx 或 user/app:tag" />
+          <Input id="single-image" name="single-image" v-model="singleImage" placeholder="nginx 或 user/app:tag" />
         </label>
-        <label class="block space-y-1.5">
+        <label for="single-platform" class="block space-y-1.5">
           <span>目标架构（可选）</span>
-          <Input v-model="singlePlatform" placeholder="linux/amd64" />
+          <Input id="single-platform" name="single-platform" v-model="singlePlatform" placeholder="linux/amd64" />
         </label>
       </div>
       <div class="flex items-center justify-between py-1">
-        <span>压缩层</span>
-        <Switch v-model:checked="singleCompressed" />
+        <label for="single-compressed">压缩层</label>
+        <Switch id="single-compressed" v-model:checked="singleCompressed" />
       </div>
       <Button class="w-full" :disabled="singleLoading" @click="onSingleSubmit">
         <Loader2 v-if="singleLoading" class="size-4 animate-spin" />
@@ -156,21 +156,23 @@ async function onBatchSubmit() {
       </Transition>
 
       <div class="grid gap-4 sm:grid-cols-2">
-        <label class="block space-y-1.5 sm:col-span-2">
+        <label for="batch-images" class="block space-y-1.5 sm:col-span-2">
           <span>镜像列表</span>
           <Textarea
+            id="batch-images"
+            name="batch-images"
             v-model="batchText"
             placeholder="alpine&#10;redis:alpine&#10;user/app:1.0"
           />
         </label>
-        <label class="block space-y-1.5 sm:col-span-2">
+        <label for="batch-platform" class="block space-y-1.5 sm:col-span-2">
           <span>目标架构（可选）</span>
-          <Input v-model="batchPlatform" placeholder="linux/amd64" />
+          <Input id="batch-platform" name="batch-platform" v-model="batchPlatform" placeholder="linux/amd64" />
         </label>
       </div>
       <div class="flex items-center justify-between py-1">
-        <span>压缩层</span>
-        <Switch v-model:checked="batchCompressed" />
+        <label for="batch-compressed">压缩层</label>
+        <Switch id="batch-compressed" v-model:checked="batchCompressed" />
       </div>
       <Button class="w-full" :disabled="batchLoading" @click="onBatchSubmit">
         <Loader2 v-if="batchLoading" class="size-4 animate-spin" />

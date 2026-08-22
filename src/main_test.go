@@ -71,10 +71,61 @@ func TestFrontendDisabledRoutesReturnNotFound(t *testing.T) {
 enableFrontend = false
 `)
 
-	for _, path := range []string{"/", "/images", "/search", "/favicon.ico", "/hubproxy-logo.svg"} {
+	for _, path := range []string{"/", "/images", "/search", "/favicon.ico", "/hubproxy-logo.svg", "/robots.txt", "/llms.txt"} {
 		w := performRequest(router, http.MethodGet, path, "")
 		if w.Code != http.StatusNotFound {
 			t.Fatalf("%s status = %d, want 404", path, w.Code)
+		}
+	}
+}
+
+func TestFrontendMetadataFilesServeWhenEnabled(t *testing.T) {
+	router := newTestRouter(t, `
+[server]
+enableFrontend = true
+`)
+
+	for _, test := range []struct {
+		path    string
+		content string
+	}{
+		{path: "/robots.txt", content: "User-agent: *"},
+		{path: "/llms.txt", content: "# HubProxy"},
+	} {
+		w := performRequest(router, http.MethodGet, test.path, "")
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s status = %d, want 200; body=%s", test.path, w.Code, w.Body.String())
+		}
+		if !strings.Contains(w.Body.String(), test.content) {
+			t.Fatalf("%s body missing %q: %s", test.path, test.content, w.Body.String())
+		}
+	}
+}
+
+func TestFrontendStaticRoutesSupportHead(t *testing.T) {
+	router := newTestRouter(t, `
+[server]
+enableFrontend = true
+`)
+
+	for _, test := range []struct {
+		path        string
+		contentType string
+	}{
+		{path: "/", contentType: "text/html"},
+		{path: "/hubproxy-logo.svg", contentType: "image/svg+xml"},
+		{path: "/robots.txt", contentType: "text/plain"},
+		{path: "/llms.txt", contentType: "text/plain"},
+	} {
+		w := performRequest(router, http.MethodHead, test.path, "")
+		if w.Code != http.StatusOK {
+			t.Fatalf("HEAD %s status = %d, want 200", test.path, w.Code)
+		}
+		if got := w.Header().Get("Content-Type"); !strings.HasPrefix(got, test.contentType) {
+			t.Fatalf("HEAD %s content-type = %q, want %q", test.path, got, test.contentType)
+		}
+		if w.Body.Len() != 0 {
+			t.Fatalf("HEAD %s returned a response body", test.path)
 		}
 	}
 }

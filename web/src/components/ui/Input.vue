@@ -8,6 +8,7 @@ const props = defineProps<{
   class?: HTMLAttributes['class']
   type?: string
   id?: string
+  name?: string
   placeholder?: string
   disabled?: boolean
 }>()
@@ -16,6 +17,7 @@ const props = defineProps<{
 <template>
   <input
     :id="id"
+    :name="name"
     v-model="model"
     :type="type || 'text'"
     :placeholder="placeholder"

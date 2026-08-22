@@ -105,4 +105,4 @@ maxImages = 10
 
 - 大镜像打包耗时较长，流式传输中断后需重新请求
 - 受 `[access]` 黑白名单与 IP 限流约束
-- 前端静态页面（`/`、`/images`、`/search`、`/assets/*`）不计入限流；`/ready`、API 与代理请求均会计入
+- 前端静态页面与元数据（`/`、`/images`、`/search`、`/assets/*`、`/favicon.ico`、`/hubproxy-logo.svg`、`/robots.txt`、`/llms.txt`）以及 `/ready` 不计入限流；API 与代理请求仍会计入

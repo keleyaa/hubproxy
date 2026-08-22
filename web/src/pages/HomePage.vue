@@ -40,13 +40,64 @@ const dockerExamples = computed(() => [
   },
 ])
 
-const allowedHosts = [
-  'github.com/',
-  'raw.githubusercontent.com/',
-  'gist.githubusercontent.com/',
-  'huggingface.co/',
-  'cdn-lfs.hf.co/',
-]
+const allowedHosts = new Set([
+  'github.com',
+  'api.github.com',
+  'raw.github.com',
+  'raw.githubusercontent.com',
+  'gist.githubusercontent.com',
+  'gist.github.com',
+  'huggingface.co',
+  'cdn-lfs.hf.co',
+  'github.githubassets.com',
+  'opengraph.githubassets.com',
+])
+
+function parseSupportedLink(value: string): string | null {
+  const candidate = /^https?:\/\//i.test(value) ? value : `https://${value}`
+  try {
+    const parsed = new URL(candidate)
+    const hostname = parsed.hostname.toLowerCase()
+    if (
+      !/^https?:$/.test(parsed.protocol) ||
+      parsed.port ||
+      !allowedHosts.has(hostname) ||
+      !isSupportedPath(hostname, parsed.pathname)
+    ) {
+      return null
+    }
+    return parsed.toString()
+  } catch {
+    return null
+  }
+}
+
+function isSupportedPath(hostname: string, pathname: string): boolean {
+  switch (hostname) {
+    case 'github.com':
+      return (
+        /^\/[^/]+\/[^/]+\/(?:releases|archive)\/.+/.test(pathname) ||
+        /^\/[^/]+\/[^/]+\/(?:blob|raw)\/.+/.test(pathname) ||
+        /^\/[^/]+\/[^/]+\/(?:info|git-).*/.test(pathname)
+      )
+    case 'api.github.com':
+      return /^\/repos\/[^/]+\/[^/]+\/.+/.test(pathname)
+    case 'raw.github.com':
+    case 'raw.githubusercontent.com':
+      return /^\/[^/]+\/[^/]+\/.+\/.+/.test(pathname)
+    case 'gist.githubusercontent.com':
+    case 'gist.github.com':
+    case 'github.githubassets.com':
+    case 'opengraph.githubassets.com':
+      return /^\/[^/]+\/.+/.test(pathname)
+    case 'huggingface.co':
+      return /^(?:\/spaces)?\/[^/]+\/.+/.test(pathname)
+    case 'cdn-lfs.hf.co':
+      return /^(?:\/spaces)?\/[^/]+\/[^/]+(?:\/.*)?$/.test(pathname)
+    default:
+      return false
+  }
+}
 
 function formatLink() {
   error.value = ''
@@ -58,13 +109,9 @@ function formatLink() {
     return
   }
 
-  if (link.startsWith('https://') || link.startsWith('http://')) {
-    output.value = `https://${host.value}/${link}`
-    return
-  }
-
-  if (allowedHosts.some((prefix) => link.startsWith(prefix))) {
-    output.value = `https://${host.value}/https://${link}`
+  const supportedLink = parseSupportedLink(link)
+  if (supportedLink) {
+    output.value = `https://${host.value}/${supportedLink}`
     return
   }
 
@@ -107,6 +154,8 @@ function onOpen() {
       <div class="flex flex-col gap-3 sm:flex-row">
         <Input
           v-model="input"
+          id="proxy-url"
+          name="proxy-url"
           class="sm:flex-1"
           placeholder="粘贴 GitHub / Hugging Face 原始链接"
           @keyup.enter="formatLink"

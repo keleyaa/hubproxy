@@ -55,35 +55,54 @@ func serveEmbedFile(c *gin.Context, filename string) {
 		c.Status(http.StatusNotFound)
 		return
 	}
-	c.Data(http.StatusOK, contentTypeFor(filename), data)
+	contentType := contentTypeFor(filename)
+	if c.Request.Method == http.MethodHead {
+		c.Header("Content-Type", contentType)
+		c.Header("Content-Length", fmt.Sprintf("%d", len(data)))
+		c.Status(http.StatusOK)
+		return
+	}
+	c.Data(http.StatusOK, contentType, data)
 }
 
 func serveSPA(c *gin.Context) {
 	serveEmbedFile(c, "dist/index.html")
 }
 
+func registerFrontendRoute(router *gin.Engine, path string, handler gin.HandlerFunc) {
+	router.Match([]string{http.MethodGet, http.MethodHead}, path, handler)
+}
+
 func registerFrontendRoutes(router *gin.Engine, enabled bool) {
 	if !enabled {
 		notFound := func(c *gin.Context) { c.Status(http.StatusNotFound) }
-		router.GET("/", notFound)
-		router.GET("/images", notFound)
-		router.GET("/search", notFound)
-		router.GET("/assets/*filepath", notFound)
-		router.GET("/favicon.ico", notFound)
-		router.GET("/hubproxy-logo.svg", notFound)
+		registerFrontendRoute(router, "/", notFound)
+		registerFrontendRoute(router, "/images", notFound)
+		registerFrontendRoute(router, "/search", notFound)
+		registerFrontendRoute(router, "/assets/*filepath", notFound)
+		registerFrontendRoute(router, "/favicon.ico", notFound)
+		registerFrontendRoute(router, "/hubproxy-logo.svg", notFound)
+		registerFrontendRoute(router, "/robots.txt", notFound)
+		registerFrontendRoute(router, "/llms.txt", notFound)
 		return
 	}
 
-	router.GET("/", serveSPA)
-	router.GET("/images", serveSPA)
-	router.GET("/search", serveSPA)
-	router.GET("/favicon.ico", func(c *gin.Context) {
+	registerFrontendRoute(router, "/", serveSPA)
+	registerFrontendRoute(router, "/images", serveSPA)
+	registerFrontendRoute(router, "/search", serveSPA)
+	registerFrontendRoute(router, "/favicon.ico", func(c *gin.Context) {
 		serveEmbedFile(c, "dist/favicon.ico")
 	})
-	router.GET("/hubproxy-logo.svg", func(c *gin.Context) {
+	registerFrontendRoute(router, "/hubproxy-logo.svg", func(c *gin.Context) {
 		serveEmbedFile(c, "dist/hubproxy-logo.svg")
 	})
-	router.GET("/assets/*filepath", func(c *gin.Context) {
+	registerFrontendRoute(router, "/robots.txt", func(c *gin.Context) {
+		serveEmbedFile(c, "dist/robots.txt")
+	})
+	registerFrontendRoute(router, "/llms.txt", func(c *gin.Context) {
+		serveEmbedFile(c, "dist/llms.txt")
+	})
+	registerFrontendRoute(router, "/assets/*filepath", func(c *gin.Context) {
 		filepath := strings.TrimPrefix(c.Param("filepath"), "/")
 		if filepath == "" || strings.Contains(filepath, "..") {
 			c.Status(http.StatusNotFound)

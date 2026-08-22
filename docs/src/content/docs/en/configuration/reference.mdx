@@ -25,7 +25,7 @@ Default config path is `./config.toml` in the working directory. Override with `
 | `requestLimit` | int | `500` | Requests per IP per period |
 | `periodHours` | float | `3.0` | Rate limit period (hours) |
 
-IPv4 uses full addresses; IPv6 uses `/64` prefixes. Only frontend static routes (`/`, `/images`, `/search`, `/favicon.ico`, `/assets/*`) are exempt; `/ready`, API, and proxy requests all count.
+IPv4 uses full addresses; IPv6 uses `/64` prefixes. Frontend static routes and metadata (`/`, `/images`, `/search`, `/favicon.ico`, `/hubproxy-logo.svg`, `/robots.txt`, `/llms.txt`, `/assets/*`) plus `/ready` are exempt; API and proxy requests count.
 
 :::note
 Pulling one Docker image triggers multiple layer requests — each HTTP request counts against the limit.
@@ -96,7 +96,7 @@ Anonymous `GET /token` responses are cached by upstream expiry. Requests carryin
 
 | Path | Description |
 |------|-------------|
-| `GET /ready` | Health check — returns `ready`, `version`, `uptime_sec`, etc. (**counts toward** rate limit) |
+| `GET /ready` | Health check — returns `ready`, `version`, `uptime_sec`, etc. (excluded from the IP rate limit) |
 | `GET /api/search?q=...` | Docker Hub image search |
 | `GET /api/tags/:namespace/:name` | Image tag list |
 | `GET /api/image/info?image=...` | Image metadata |

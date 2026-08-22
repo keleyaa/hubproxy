@@ -1,0 +1,6 @@
+# HubProxy
+
+HubProxy provides GitHub and Hugging Face file acceleration, Docker image
+search, registry proxying, and offline image downloads.
+
+For project details and deployment guidance, see the [repository README](https://github.com/keleyaa/hubproxy#readme).

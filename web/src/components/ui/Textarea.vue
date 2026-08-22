@@ -7,6 +7,7 @@ const model = defineModel<string>({ default: '' })
 const props = defineProps<{
   class?: HTMLAttributes['class']
   id?: string
+  name?: string
   placeholder?: string
   disabled?: boolean
 }>()
@@ -15,6 +16,7 @@ const props = defineProps<{
 <template>
   <textarea
     :id="id"
+    :name="name"
     v-model="model"
     :placeholder="placeholder"
     :disabled="disabled"

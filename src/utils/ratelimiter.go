@@ -134,7 +134,11 @@ func (i *IPRateLimiter) cleanupRoutine() {
 		}
 		i.mu.RUnlock()
 
-		if len(expired) > 0 || len(i.ips) > MaxIPCacheSize {
+		i.mu.RLock()
+		cacheSize := len(i.ips)
+		i.mu.RUnlock()
+
+		if len(expired) > 0 || cacheSize > MaxIPCacheSize {
 			i.mu.Lock()
 			for _, ip := range expired {
 				delete(i.ips, ip)
@@ -245,6 +249,9 @@ func RateLimitMiddleware(limiter *IPRateLimiter) gin.HandlerFunc {
 		if path == "/" || path == "/images" || path == "/search" ||
 			path == "/ready" ||
 			path == "/favicon.ico" ||
+			path == "/hubproxy-logo.svg" ||
+			path == "/robots.txt" ||
+			path == "/llms.txt" ||
 			strings.HasPrefix(path, "/assets/") {
 			c.Next()
 			return

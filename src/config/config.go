@@ -156,7 +156,7 @@ func DefaultConfig() *AppConfig {
 func GetConfig() *AppConfig {
 	configCacheMutex.RLock()
 	if cachedConfig != nil && time.Since(configCacheTime) < configCacheTTL {
-		config := cachedConfig
+		config := cloneConfig(cachedConfig)
 		configCacheMutex.RUnlock()
 		return config
 	}
@@ -166,37 +166,50 @@ func GetConfig() *AppConfig {
 	defer configCacheMutex.Unlock()
 
 	if cachedConfig != nil && time.Since(configCacheTime) < configCacheTTL {
-		return cachedConfig
+		return cloneConfig(cachedConfig)
 	}
 
 	appConfigLock.RLock()
 	if appConfig == nil {
 		appConfigLock.RUnlock()
-		defaultCfg := DefaultConfig()
-		cachedConfig = defaultCfg
+		cachedConfig = DefaultConfig()
 		configCacheTime = time.Now()
-		return defaultCfg
+		return cloneConfig(cachedConfig)
 	}
 
-	configCopy := *appConfig
-	configCopy.Server.TrustedProxies = append([]string(nil), appConfig.Server.TrustedProxies...)
-	configCopy.Security.WhiteList = append([]string(nil), appConfig.Security.WhiteList...)
-	configCopy.Security.BlackList = append([]string(nil), appConfig.Security.BlackList...)
-	configCopy.Access.WhiteList = append([]string(nil), appConfig.Access.WhiteList...)
-	configCopy.Access.BlackList = append([]string(nil), appConfig.Access.BlackList...)
+	configCopy := cloneConfig(appConfig)
 	appConfigLock.RUnlock()
 
-	cachedConfig = &configCopy
+	cachedConfig = configCopy
 	configCacheTime = time.Now()
 
-	return cachedConfig
+	return cloneConfig(cachedConfig)
+}
+
+func cloneConfig(cfg *AppConfig) *AppConfig {
+	if cfg == nil {
+		return nil
+	}
+
+	configCopy := *cfg
+	configCopy.Server.TrustedProxies = append([]string(nil), cfg.Server.TrustedProxies...)
+	configCopy.Security.WhiteList = append([]string(nil), cfg.Security.WhiteList...)
+	configCopy.Security.BlackList = append([]string(nil), cfg.Security.BlackList...)
+	configCopy.Access.WhiteList = append([]string(nil), cfg.Access.WhiteList...)
+	configCopy.Access.BlackList = append([]string(nil), cfg.Access.BlackList...)
+	configCopy.Registries = make(map[string]RegistryMapping, len(cfg.Registries))
+	for domain, mapping := range cfg.Registries {
+		configCopy.Registries[domain] = mapping
+	}
+
+	return &configCopy
 }
 
 // setConfig 安全地设置配置
 func setConfig(cfg *AppConfig) {
 	appConfigLock.Lock()
-	defer appConfigLock.Unlock()
 	appConfig = cfg
+	appConfigLock.Unlock()
 
 	configCacheMutex.Lock()
 	cachedConfig = nil
