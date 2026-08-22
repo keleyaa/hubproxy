@@ -20,6 +20,9 @@ git clone https://example.com/https://github.com/owner/repo.git
 
 # API
 curl "https://example.com/https://api.github.com/repos/owner/repo/releases/latest"
+
+# Sub-Store Gist 同步（先在 config.toml 的 [access] 中开启 enableGistAPI）
+# 在 Sub-Store 的 GitHub Proxy 中填 https://example.com，不要填完整前缀 URL
 ```
 
 ### Git 全局加速
@@ -63,7 +66,8 @@ curl -L -O "https://example.com/github.com/owner/repo/releases/download/v1.0.0/a
 | Raw / Blob | `github.com/{owner}/{repo}/raw/...`（`/blob/` 自动转为 `/raw/`） |
 | Git 协议 | `github.com/{owner}/{repo}/info/...`、`/git-...` |
 | Raw 域名 | `raw.githubusercontent.com/...`、`raw.github.com/...` |
-| API | `api.github.com/repos/{owner}/{repo}/...` |
+| 仓库 API | `api.github.com/repos/{owner}/{repo}/...` |
+| Gist 同步 API（需显式开启） | `GET/POST api.github.com/gists`、`GET/PATCH api.github.com/gists/{id}` |
 | Gist | `gist.github.com/...`、`gist.githubusercontent.com/...` |
 | Hugging Face | `huggingface.co/...`、`cdn-lfs.hf.co/...` |
 | GitHub Assets | `github.githubassets.com/...`、`opengraph.githubassets.com/...` |
@@ -78,7 +82,7 @@ HubProxy 可改写 identity 或 gzip 编码的 `.sh` / `.ps1` 安装脚本中的
 |------|------|
 | 网页内容 | `text/html`、`application/xml` 等网页类型会被拒绝（403），不能用来加速 GitHub 网页浏览 |
 | 文件大小 | `[server].fileSize` 控制完整文件上限，默认 2GB；声明大小会提前拒绝，未知长度流会在上限处截断 |
-| 上游请求头 | 保留 `Range`；剥离客户端凭据、Cookie、转发头和 hop-by-hop 头 |
+| 上游请求头 | 保留 `Range`；除 Gist 同步外，剥离客户端凭据、Cookie、转发头和 hop-by-hop 头 |
 
 Release 等大文件支持 `wget -c` 断点续传，见 [传输特性](/guides/capabilities/)。
 
@@ -89,7 +93,21 @@ fileSize = 2147483648
 [access]
 whiteList = ["trusted-org/*"]
 blackList = ["*/malicious-repo"]
+# Sub-Store 等客户端的私有 Gist 同步。令牌只会被发往 api.github.com。
+enableGistAPI = true
 ```
+
+## Sub-Store Gist 同步
+
+启用 `enableGistAPI = true` 后，HubProxy 支持 Sub-Store 的 Gist 同步链路：查找现有 Gist、创建 Gist、读取 Gist 元数据和更新文件。也可用 `ENABLE_GIST_API=true` 环境变量覆盖配置文件中的开关。请求必须带 GitHub `Authorization`，代理只会将该请求头转发给精确的 `api.github.com` Gist API；所有仓库下载、Raw/Gist 文件链接和重定向目标仍会剥离凭据。创建和更新请求体上限为 10 MiB。Gist 没有仓库标识，因此它由 `enableGistAPI` 单独控制，不套用仓库白名单或黑名单。
+
+在 Sub-Store 中保持 `GitHub API URL` 为空或默认值 `https://api.github.com`，把 `GitHub Proxy` 设为：
+
+```text
+https://example.com
+```
+
+Sub-Store 会自行拼成 `https://example.com/https://api.github.com/gists...`。此功能适合自托管或已经限制入口访问的实例；公开服务不应要求他人把 GitHub 令牌交给不受信任的代理。
 
 ## 相关文档
 

@@ -1,6 +1,9 @@
 name: 发布二进制文件
 
 on:
+  push:
+    tags:
+      - 'v*'
   workflow_dispatch:
     inputs:
       version:
@@ -40,8 +43,16 @@ jobs:
           
       - name: 获取版本号
         id: version
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+          REF_VERSION: ${{ github.ref_name }}
         run: |
-          VERSION=${{ github.event.inputs.version }}
+          VERSION="${INPUT_VERSION:-$REF_VERSION}"
+          if [[ -z "$VERSION" ]]; then
+            echo "::error::版本号为空；请传入 workflow_dispatch.version 或推送 v* tag"
+            exit 1
+          fi
+          VERSION="v${VERSION#v}"
           echo "version=$VERSION" >> $GITHUB_OUTPUT
           echo "版本号: $VERSION"
           

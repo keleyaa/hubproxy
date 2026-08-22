@@ -81,7 +81,7 @@ function isSupportedPath(hostname: string, pathname: string): boolean {
         /^\/[^/]+\/[^/]+\/(?:info|git-).*/.test(pathname)
       )
     case 'api.github.com':
-      return /^\/repos\/[^/]+\/[^/]+\/.+/.test(pathname)
+      return /^\/repos\/[^/]+\/[^/]+\/.+/.test(pathname) || /^\/gists(?:\/[0-9a-f]+)?$/i.test(pathname)
     case 'raw.github.com':
     case 'raw.githubusercontent.com':
       return /^\/[^/]+\/[^/]+\/.+\/.+/.test(pathname)

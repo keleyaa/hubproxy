@@ -52,6 +52,11 @@ blackList = [
 # 留空不使用代理
 proxy = "" 
 
+# 允许 Sub-Store 等客户端通过 GitHub Gist API 同步私有内容。
+# 仅开放 GET/POST /gists 与 GET/PATCH /gists/{id}，且请求必须携带 GitHub Authorization。
+# 该令牌只会转发到 api.github.com；公共部署请仅在确认访问边界后开启。
+enableGistAPI = false
+
 [download]
 # 批量下载离线镜像数量限制
 maxImages = 10

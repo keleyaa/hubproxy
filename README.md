@@ -60,6 +60,21 @@ curl http://127.0.0.1:5000/ready
 
 不需要自定义配置时，可以省略 volume 挂载。生产环境建议使用自有域名、反向代理和 HTTPS。
 
+### Sub-Store Gist 同步（环境变量）
+
+不挂载配置文件时，可直接用环境变量显式开启私有 Gist 同步：
+
+```bash
+docker run -d \
+  --name hubproxy \
+  -p 5000:5000 \
+  --restart always \
+  -e ENABLE_GIST_API=true \
+  ghcr.io/keleyaa/hubproxy
+```
+
+若已挂载 `config.toml`，该环境变量会覆盖其中的 `[access].enableGistAPI`。只应在可信的自托管实例中开启。
+
 ### 安装脚本
 
 脚本会识别 `amd64` / `arm64` 以及 `apt`、`dnf`、`apk`，并从 GitHub Releases 安装对应包：
@@ -112,6 +127,7 @@ Web 界面包含：
 - Docker Registry 当前使用匿名拉取，无法代理需要认证的私有镜像。
 - Docker blob 不支持 layer 内 HTTP Range；客户端仍可并行拉取不同 layer。
 - GitHub / Hugging Face 文件支持 HTTP Range 和断点续传。
+- Sub-Store 的私有 Gist 同步需显式开启 `[access].enableGistAPI`；该路径会将客户端 GitHub 令牌仅转发给 `api.github.com`，应只用于可信的自托管实例。
 - 单文件大小默认上限为 2 GiB，可通过 `[server].fileSize` 调整。
 - 批量离线镜像默认最多 10 个，可通过 `[download].maxImages` 调整。
 - 离线镜像 prepare token 有效期为 2 分钟，并绑定客户端 IP 与 User-Agent。

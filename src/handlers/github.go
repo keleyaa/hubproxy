@@ -1,9 +1,11 @@
 package handlers
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -27,6 +29,18 @@ var (
 		regexp.MustCompile(`^(?:https?://)?(github|opengraph)\.githubassets\.com/([^/]+)/.+?`),
 	}
 )
+
+const maxGistAPIRequestBodyBytes int64 = 10 << 20
+
+type gistAPIRequestKind uint8
+
+const (
+	gistAPINotTarget gistAPIRequestKind = iota
+	gistAPIUnsupported
+	gistAPIAllowed
+)
+
+var gistIDExp = regexp.MustCompile(`^[0-9a-fA-F]{1,64}$`)
 
 // 全局变量：被阻止的内容类型
 var blockedContentTypes = map[string]bool{
@@ -55,6 +69,27 @@ func GitHubProxyHandler(c *gin.Context) {
 		rawPath = "https://" + rawPath
 	}
 
+	switch classifyGistAPIRequest(rawPath, c.Request.Method) {
+	case gistAPIAllowed:
+		if !config.GetConfig().Access.EnableGistAPI {
+			c.String(http.StatusForbidden, "Gist API proxy is disabled")
+			return
+		}
+		if strings.TrimSpace(c.GetHeader("Authorization")) == "" {
+			c.String(http.StatusUnauthorized, "Gist API requests require GitHub authorization")
+			return
+		}
+		if !prepareGistAPIRequestBody(c) {
+			return
+		}
+		ProxyGitHubRequest(c, rawPath)
+		return
+	case gistAPIUnsupported:
+		c.Header("Allow", "GET, POST, PATCH")
+		c.String(http.StatusMethodNotAllowed, "unsupported Gist API operation")
+		return
+	}
+
 	matches := CheckGitHubURL(rawPath)
 	if matches != nil {
 		if allowed, reason := utils.GlobalAccessController.CheckGitHubAccess(matches); !allowed {
@@ -79,6 +114,66 @@ func GitHubProxyHandler(c *gin.Context) {
 	}
 
 	ProxyGitHubRequest(c, rawPath)
+}
+
+// classifyGistAPIRequest identifies the narrow GitHub Gist API surface needed
+// by sync clients. It deliberately excludes the rest of api.github.com.
+func classifyGistAPIRequest(upstreamURL, method string) gistAPIRequestKind {
+	parsed, err := url.Parse(upstreamURL)
+	if err != nil || parsed.Scheme != "https" || parsed.User != nil || parsed.Port() != "" || !strings.EqualFold(parsed.Hostname(), "api.github.com") {
+		return gistAPINotTarget
+	}
+
+	switch parsed.Path {
+	case "/gists":
+		switch method {
+		case http.MethodGet, http.MethodPost:
+			return gistAPIAllowed
+		default:
+			return gistAPIUnsupported
+		}
+	}
+
+	if !strings.HasPrefix(parsed.Path, "/gists/") {
+		return gistAPINotTarget
+	}
+
+	gistID := strings.TrimPrefix(parsed.Path, "/gists/")
+	if strings.Contains(gistID, "/") || !gistIDExp.MatchString(gistID) {
+		return gistAPIUnsupported
+	}
+
+	switch method {
+	case http.MethodGet, http.MethodPatch:
+		return gistAPIAllowed
+	default:
+		return gistAPIUnsupported
+	}
+}
+
+func prepareGistAPIRequestBody(c *gin.Context) bool {
+	if c.Request.Method != http.MethodPost && c.Request.Method != http.MethodPatch {
+		return true
+	}
+	if c.Request.ContentLength > maxGistAPIRequestBodyBytes {
+		c.String(http.StatusRequestEntityTooLarge, "Gist API request body exceeds 10 MiB")
+		return false
+	}
+
+	body, err := io.ReadAll(io.LimitReader(c.Request.Body, maxGistAPIRequestBodyBytes+1))
+	if err != nil {
+		c.String(http.StatusBadRequest, "failed to read Gist API request body")
+		return false
+	}
+	if int64(len(body)) > maxGistAPIRequestBodyBytes {
+		c.String(http.StatusRequestEntityTooLarge, "Gist API request body exceeds 10 MiB")
+		return false
+	}
+
+	_ = c.Request.Body.Close()
+	c.Request.Body = io.NopCloser(bytes.NewReader(body))
+	c.Request.ContentLength = int64(len(body))
+	return true
 }
 
 // CheckGitHubURL 检查URL是否匹配GitHub模式
@@ -168,7 +263,7 @@ func requestGitHubUpstream(c *gin.Context, upstreamURL string) (*http.Response, 
 	if err != nil {
 		return nil, err
 	}
-	copyGitHubRequestHeaders(req.Header, c.Request.Header)
+	copyGitHubRequestHeaders(req.Header, c.Request.Header, classifyGistAPIRequest(upstreamURL, c.Request.Method) == gistAPIAllowed)
 	req.ContentLength = c.Request.ContentLength
 
 	client := &http.Client{
@@ -180,11 +275,11 @@ func requestGitHubUpstream(c *gin.Context, upstreamURL string) (*http.Response, 
 	return client.Do(req)
 }
 
-func copyGitHubRequestHeaders(destination, source http.Header) {
+func copyGitHubRequestHeaders(destination, source http.Header, forwardGistAuthorization bool) {
 	hopByHop := connectionHeaderSet(source)
 	for key, values := range source {
 		canonicalKey := http.CanonicalHeaderKey(key)
-		if _, skip := hopByHop[canonicalKey]; skip || shouldDropGitHubRequestHeader(canonicalKey) {
+		if _, skip := hopByHop[canonicalKey]; skip || shouldDropGitHubRequestHeader(canonicalKey, forwardGistAuthorization) {
 			continue
 		}
 		for _, value := range values {
@@ -193,9 +288,11 @@ func copyGitHubRequestHeaders(destination, source http.Header) {
 	}
 }
 
-func shouldDropGitHubRequestHeader(header string) bool {
+func shouldDropGitHubRequestHeader(header string, forwardGistAuthorization bool) bool {
 	switch header {
-	case "Authorization", "Proxy-Authorization", "Cookie", "Cookie2", "Host", "Content-Length", "Accept-Encoding", "Forwarded":
+	case "Authorization":
+		return !forwardGistAuthorization
+	case "Proxy-Authorization", "Cookie", "Cookie2", "Host", "Content-Length", "Accept-Encoding", "Forwarded":
 		return true
 	}
 

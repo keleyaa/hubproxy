@@ -47,6 +47,34 @@ func TestCheckGitHubURLRejectsOtherHosts(t *testing.T) {
 	}
 }
 
+func TestClassifyGistAPIRequest(t *testing.T) {
+	tests := []struct {
+		name   string
+		url    string
+		method string
+		want   gistAPIRequestKind
+	}{
+		{"list", "https://api.github.com/gists?per_page=100&page=1", http.MethodGet, gistAPIAllowed},
+		{"create", "https://api.github.com/gists", http.MethodPost, gistAPIAllowed},
+		{"read", "https://api.github.com/gists/0123abcdef", http.MethodGet, gistAPIAllowed},
+		{"update", "https://api.github.com/gists/0123abcdef", http.MethodPatch, gistAPIAllowed},
+		{"delete is unsupported", "https://api.github.com/gists/0123abcdef", http.MethodDelete, gistAPIUnsupported},
+		{"gist collection patch is unsupported", "https://api.github.com/gists", http.MethodPatch, gistAPIUnsupported},
+		{"other gist API path is unsupported", "https://api.github.com/gists/public", http.MethodGet, gistAPIUnsupported},
+		{"repository API remains separate", "https://api.github.com/repos/owner/repo/releases/latest", http.MethodGet, gistAPINotTarget},
+		{"credentialed URL is rejected", "https://user@api.github.com/gists", http.MethodGet, gistAPINotTarget},
+		{"nonstandard port is rejected", "https://api.github.com:443/gists", http.MethodGet, gistAPINotTarget},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := classifyGistAPIRequest(tt.url, tt.method); got != tt.want {
+				t.Fatalf("classifyGistAPIRequest(%q, %q) = %d, want %d", tt.url, tt.method, got, tt.want)
+			}
+		})
+	}
+}
+
 type githubRoundTripper func(*http.Request) (*http.Response, error)
 
 func (fn githubRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -67,6 +95,212 @@ func configureGitHubProxyTest(t *testing.T, configData string, transport http.Ro
 
 	utils.InitHTTPClients()
 	utils.GetGlobalHTTPClient().Transport = transport
+}
+
+func TestGistAPIProxiesSubStoreOperationsWithAuthorization(t *testing.T) {
+	type capturedRequest struct {
+		method        string
+		url           string
+		body          string
+		authorization string
+		cookie        string
+		apiKey        string
+		userAgent     string
+	}
+
+	var requests []capturedRequest
+	transport := githubRoundTripper(func(req *http.Request) (*http.Response, error) {
+		body, err := io.ReadAll(req.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		requests = append(requests, capturedRequest{
+			method:        req.Method,
+			url:           req.URL.String(),
+			body:          string(body),
+			authorization: req.Header.Get("Authorization"),
+			cookie:        req.Header.Get("Cookie"),
+			apiKey:        req.Header.Get("X-Api-Key"),
+			userAgent:     req.Header.Get("User-Agent"),
+		})
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{}`)),
+			Request:    req,
+		}, nil
+	})
+	configureGitHubProxyTest(t, "[access]\nenableGistAPI = true\nwhiteList = [\"trusted/*\"]\n", transport)
+
+	tests := []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodGet, "/https://api.github.com/gists?per_page=100&page=1", ""},
+		{http.MethodPost, "/https://api.github.com/gists", `{"description":"Sub-Store","files":{"data.json":{"content":"{}"}}}`},
+		{http.MethodPatch, "/https://api.github.com/gists/0123abcdef", `{"files":{"data.json":{"content":"updated"}}}`},
+	}
+
+	gin.SetMode(gin.TestMode)
+	for _, tt := range tests {
+		recorder := httptest.NewRecorder()
+		context, _ := gin.CreateTestContext(recorder)
+		context.Request = httptest.NewRequest(tt.method, tt.path, strings.NewReader(tt.body))
+		context.Request.Header.Set("Authorization", "token test-gist-token")
+		context.Request.Header.Set("Cookie", "session=private")
+		context.Request.Header.Set("X-Api-Key", "private-key")
+		context.Request.Header.Set("User-Agent", "SubStore/test")
+		if tt.body != "" {
+			context.Request.Header.Set("Content-Type", "application/json")
+		}
+
+		GitHubProxyHandler(context)
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("%s %s status = %d, want 200; body=%s", tt.method, tt.path, recorder.Code, recorder.Body.String())
+		}
+	}
+
+	if len(requests) != len(tests) {
+		t.Fatalf("upstream request count = %d, want %d", len(requests), len(tests))
+	}
+	for index, request := range requests {
+		want := tests[index]
+		if request.method != want.method || request.body != want.body {
+			t.Fatalf("request %d = %#v, want method %q and body %q", index, request, want.method, want.body)
+		}
+		if request.authorization != "token test-gist-token" {
+			t.Fatalf("request %d authorization = %q", index, request.authorization)
+		}
+		if request.cookie != "" || request.apiKey != "" {
+			t.Fatalf("request %d leaked unrelated credentials: %#v", index, request)
+		}
+		if request.userAgent != "SubStore/test" {
+			t.Fatalf("request %d user-agent = %q", index, request.userAgent)
+		}
+	}
+	if requests[0].url != "https://api.github.com/gists?per_page=100&page=1" {
+		t.Fatalf("list URL = %q", requests[0].url)
+	}
+	if requests[1].url != "https://api.github.com/gists" || requests[2].url != "https://api.github.com/gists/0123abcdef" {
+		t.Fatalf("unexpected Gist write URLs: %#v", requests)
+	}
+}
+
+func TestGistAPIRequiresExplicitEnablementAndAuthorization(t *testing.T) {
+	called := false
+	transport := githubRoundTripper(func(req *http.Request) (*http.Response, error) {
+		called = true
+		return nil, nil
+	})
+
+	gin.SetMode(gin.TestMode)
+	configureGitHubProxyTest(t, "", transport)
+	recorder := httptest.NewRecorder()
+	context, _ := gin.CreateTestContext(recorder)
+	context.Request = httptest.NewRequest(http.MethodGet, "/https://api.github.com/gists?per_page=100&page=1", nil)
+	context.Request.Header.Set("Authorization", "token test-gist-token")
+	GitHubProxyHandler(context)
+	if recorder.Code != http.StatusForbidden {
+		t.Fatalf("disabled Gist API status = %d, want 403", recorder.Code)
+	}
+	if called {
+		t.Fatal("disabled Gist API contacted the upstream")
+	}
+
+	configureGitHubProxyTest(t, "[access]\nenableGistAPI = true\n", transport)
+	recorder = httptest.NewRecorder()
+	context, _ = gin.CreateTestContext(recorder)
+	context.Request = httptest.NewRequest(http.MethodGet, "/https://api.github.com/gists?per_page=100&page=1", nil)
+	GitHubProxyHandler(context)
+	if recorder.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthorized Gist API status = %d, want 401", recorder.Code)
+	}
+	if called {
+		t.Fatal("unauthorized Gist API contacted the upstream")
+	}
+}
+
+func TestGistAPILimitsOperationsAndRequestBody(t *testing.T) {
+	called := false
+	transport := githubRoundTripper(func(req *http.Request) (*http.Response, error) {
+		called = true
+		return nil, nil
+	})
+	configureGitHubProxyTest(t, "[access]\nenableGistAPI = true\n", transport)
+	gin.SetMode(gin.TestMode)
+
+	recorder := httptest.NewRecorder()
+	context, _ := gin.CreateTestContext(recorder)
+	context.Request = httptest.NewRequest(http.MethodDelete, "/https://api.github.com/gists/0123abcdef", nil)
+	context.Request.Header.Set("Authorization", "token test-gist-token")
+	GitHubProxyHandler(context)
+	if recorder.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("unsupported Gist method status = %d, want 405", recorder.Code)
+	}
+	if got := recorder.Header().Get("Allow"); got != "GET, POST, PATCH" {
+		t.Fatalf("Allow = %q", got)
+	}
+
+	recorder = httptest.NewRecorder()
+	context, _ = gin.CreateTestContext(recorder)
+	context.Request = httptest.NewRequest(http.MethodPost, "/https://api.github.com/gists", strings.NewReader(`{}`))
+	context.Request.ContentLength = maxGistAPIRequestBodyBytes + 1
+	context.Request.Header.Set("Authorization", "token test-gist-token")
+	GitHubProxyHandler(context)
+	if recorder.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized Gist body status = %d, want 413", recorder.Code)
+	}
+	if called {
+		t.Fatal("rejected Gist API requests contacted the upstream")
+	}
+}
+
+func TestGistAPIAuthorizationDoesNotFollowRedirects(t *testing.T) {
+	var requests []*http.Request
+	transport := githubRoundTripper(func(req *http.Request) (*http.Response, error) {
+		requests = append(requests, req.Clone(req.Context()))
+		switch req.URL.Host {
+		case "api.github.com":
+			return &http.Response{
+				StatusCode: http.StatusFound,
+				Header:     http.Header{"Location": []string{"https://objects.githubusercontent.com/gist-payload"}},
+				Body:       io.NopCloser(strings.NewReader("")),
+				Request:    req,
+			}, nil
+		case "objects.githubusercontent.com":
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{}`)),
+				Request:    req,
+			}, nil
+		default:
+			t.Fatalf("unexpected upstream host %q", req.URL.Host)
+			return nil, nil
+		}
+	})
+	configureGitHubProxyTest(t, "[access]\nenableGistAPI = true\n", transport)
+
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	context, _ := gin.CreateTestContext(recorder)
+	context.Request = httptest.NewRequest(http.MethodGet, "/https://api.github.com/gists/0123abcdef", nil)
+	context.Request.Header.Set("Authorization", "token test-gist-token")
+	GitHubProxyHandler(context)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("redirected Gist API status = %d, want 200; body=%s", recorder.Code, recorder.Body.String())
+	}
+	if len(requests) != 2 {
+		t.Fatalf("upstream requests = %d, want 2", len(requests))
+	}
+	if got := requests[0].Header.Get("Authorization"); got != "token test-gist-token" {
+		t.Fatalf("initial Gist request authorization = %q", got)
+	}
+	if got := requests[1].Header.Get("Authorization"); got != "" {
+		t.Fatalf("redirect request leaked authorization = %q", got)
+	}
 }
 
 func TestProxyFollowsApprovedRedirectWithoutCredentials(t *testing.T) {

@@ -20,6 +20,9 @@ git clone https://example.com/https://github.com/owner/repo.git
 
 # API
 curl "https://example.com/https://api.github.com/repos/owner/repo/releases/latest"
+
+# Sub-Store Gist sync (enable enableGistAPI under [access] first)
+# Set Sub-Store's GitHub Proxy to https://example.com, not this full prefixed URL.
 ```
 
 ### Global Git acceleration
@@ -63,7 +66,8 @@ curl -L -O "https://example.com/github.com/owner/repo/releases/download/v1.0.0/a
 | Raw / Blob | `github.com/{owner}/{repo}/raw/...` (`/blob/` auto-converted to `/raw/`) |
 | Git protocol | `github.com/{owner}/{repo}/info/...`, `/git-...` |
 | Raw domains | `raw.githubusercontent.com/...`, `raw.github.com/...` |
-| API | `api.github.com/repos/{owner}/{repo}/...` |
+| Repository API | `api.github.com/repos/{owner}/{repo}/...` |
+| Gist sync API (opt-in) | `GET/POST api.github.com/gists`, `GET/PATCH api.github.com/gists/{id}` |
 | Gist | `gist.github.com/...`, `gist.githubusercontent.com/...` |
 | Hugging Face | `huggingface.co/...`, `cdn-lfs.hf.co/...` |
 | GitHub Assets | `github.githubassets.com/...`, `opengraph.githubassets.com/...` |
@@ -78,7 +82,7 @@ HubProxy can rewrite GitHub URLs inside identity- or gzip-encoded `.sh` / `.ps1`
 |-------|-------------|
 | Web content | `text/html`, `application/xml`, etc. are blocked (403) — not for browsing GitHub pages |
 | File size | `[server].fileSize` caps the complete file size (default 2GB); declared sizes are rejected early and unknown-length streams are cut off |
-| Upstream headers | `Range` is preserved; client credentials, cookies, forwarding, and hop-by-hop headers are stripped |
+| Upstream headers | `Range` is preserved; client credentials, cookies, forwarding, and hop-by-hop headers are stripped except for the Gist sync flow |
 
 Large Release files support `wget -c` resume — see [Transfer Capabilities](/en/guides/capabilities/).
 
@@ -89,7 +93,21 @@ fileSize = 2147483648
 [access]
 whiteList = ["trusted-org/*"]
 blackList = ["*/malicious-repo"]
+# Private Gist sync for clients such as Sub-Store. The token is sent only to api.github.com.
+enableGistAPI = true
 ```
+
+## Sub-Store Gist Sync
+
+With `enableGistAPI = true`, HubProxy supports the Gist operations Sub-Store needs: locating an existing Gist, creating one, reading its metadata, and patching files. `ENABLE_GIST_API=true` can also override this setting from the environment. The request must include GitHub `Authorization`; HubProxy forwards that header only to the exact `api.github.com` Gist API. Repository downloads, Raw/Gist file URLs, and redirect targets continue to have credentials stripped. Create and update request bodies are limited to 10 MiB. Gists have no repository identity, so this capability is controlled independently by `enableGistAPI` and does not use repository allowlists or blocklists.
+
+Leave Sub-Store's `GitHub API URL` empty or set to its default, `https://api.github.com`. Set `GitHub Proxy` to:
+
+```text
+https://example.com
+```
+
+Sub-Store constructs `https://example.com/https://api.github.com/gists...` itself. Use this only with a self-hosted or access-restricted instance; never ask users to send a GitHub token through a proxy they do not trust.
 
 ## Related
 

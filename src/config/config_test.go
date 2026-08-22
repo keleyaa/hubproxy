@@ -17,6 +17,7 @@ port = 5999
 
 [access]
 proxy = "socks5://127.0.0.1:1080"
+enableGistAPI = false
 `)
 	if err := os.WriteFile(path, data, 0644); err != nil {
 		t.Fatal(err)
@@ -25,6 +26,7 @@ proxy = "socks5://127.0.0.1:1080"
 	t.Setenv("CONFIG_PATH", path)
 	t.Setenv("SERVER_PORT", "6001")
 	t.Setenv("ACCESS_PROXY", "")
+	t.Setenv("ENABLE_GIST_API", "true")
 
 	if err := LoadConfig(); err != nil {
 		t.Fatal(err)
@@ -39,6 +41,9 @@ proxy = "socks5://127.0.0.1:1080"
 	}
 	if cfg.Access.Proxy != "" {
 		t.Fatalf("Access.Proxy = %q, want empty override", cfg.Access.Proxy)
+	}
+	if !cfg.Access.EnableGistAPI {
+		t.Fatal("Access.EnableGistAPI = false, want true environment override")
 	}
 }
 

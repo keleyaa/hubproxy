@@ -49,6 +49,7 @@ Pulling one Docker image triggers multiple layer requests — each HTTP request 
 | `whiteList` | Allowed repos/images (empty = no restriction) |
 | `blackList` | Blocked repos/images |
 | `proxy` | Upstream SOCKS5 proxy, e.g. `socks5://127.0.0.1:1080` or `socks5://user:pass@host:1080` |
+| `enableGistAPI` | Disabled when `false`; when enabled, permits authenticated Sub-Store Gist lookup, creation, and updates. The token is sent only to `api.github.com` and does not use repository allowlists/blocklists |
 
 Wildcards supported: `owner/*`, `*/repo-name`.
 
@@ -106,6 +107,8 @@ Anonymous `GET /token` responses are cached by upstream expiry. Requests carryin
 | `GET /api/image/batch?token=...` | Download batch tar |
 | `GET or HEAD /v2/*` | Anonymous Docker Registry API v2 pull proxy (`Range`, pushes, and private image auth are not supported) |
 | `GET /token` | Anonymous Docker upstream token proxy |
+| `GET/POST /https://api.github.com/gists` | Gist sync proxy; requires `enableGistAPI = true` and GitHub `Authorization` |
+| `GET/PATCH /https://api.github.com/gists/{id}` | Gist sync proxy; requires `enableGistAPI = true` and GitHub `Authorization` |
 | Other paths | GitHub / Hugging Face URL proxy |
 
 ## Startup failures

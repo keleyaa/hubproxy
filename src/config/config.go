@@ -43,9 +43,10 @@ type AppConfig struct {
 	} `toml:"security"`
 
 	Access struct {
-		WhiteList []string `toml:"whiteList"`
-		BlackList []string `toml:"blackList"`
-		Proxy     string   `toml:"proxy"`
+		WhiteList     []string `toml:"whiteList"`
+		BlackList     []string `toml:"blackList"`
+		Proxy         string   `toml:"proxy"`
+		EnableGistAPI bool     `toml:"enableGistAPI"`
 	} `toml:"access"`
 
 	Download struct {
@@ -103,13 +104,15 @@ func DefaultConfig() *AppConfig {
 			BlackList: []string{},
 		},
 		Access: struct {
-			WhiteList []string `toml:"whiteList"`
-			BlackList []string `toml:"blackList"`
-			Proxy     string   `toml:"proxy"`
+			WhiteList     []string `toml:"whiteList"`
+			BlackList     []string `toml:"blackList"`
+			Proxy         string   `toml:"proxy"`
+			EnableGistAPI bool     `toml:"enableGistAPI"`
 		}{
-			WhiteList: []string{},
-			BlackList: []string{},
-			Proxy:     "",
+			WhiteList:     []string{},
+			BlackList:     []string{},
+			Proxy:         "",
+			EnableGistAPI: false,
 		},
 		Download: struct {
 			MaxImages int `toml:"maxImages"`
@@ -295,6 +298,11 @@ func overrideFromEnv(cfg *AppConfig) {
 
 	if val, ok := os.LookupEnv("ACCESS_PROXY"); ok {
 		cfg.Access.Proxy = strings.TrimSpace(val)
+	}
+	if val := os.Getenv("ENABLE_GIST_API"); val != "" {
+		if enable, err := strconv.ParseBool(val); err == nil {
+			cfg.Access.EnableGistAPI = enable
+		}
 	}
 
 	if val := os.Getenv("MAX_IMAGES"); val != "" {

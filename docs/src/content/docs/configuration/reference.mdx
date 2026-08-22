@@ -49,6 +49,7 @@ Docker 拉取一个镜像会请求多个 layer，每个 HTTP 请求均消耗限�
 | `whiteList` | 允许代理的仓库/镜像（空=不限制） |
 | `blackList` | 禁止代理的仓库/镜像 |
 | `proxy` | 上游 SOCKS5 代理，如 `socks5://127.0.0.1:1080` 或 `socks5://user:pass@host:1080` |
+| `enableGistAPI` | `false` 时关闭；开启后允许已认证的 Sub-Store Gist 查找、创建和更新。令牌仅转发给 `api.github.com`，不套用仓库黑白名单 |
 
 仓库规则支持通配符，如 `owner/*`、`*/repo-name`。
 
@@ -106,6 +107,8 @@ Manifest 缓存 TTL 规则：
 | `GET /api/image/batch?token=...` | 下载批量 tar |
 | `GET or HEAD /v2/*` | 匿名 Docker Registry API v2 拉取代理（不支持 `Range`、push 或私有镜像认证） |
 | `GET /token` | 匿名 Docker 上游 token 代理 |
+| `GET/POST /https://api.github.com/gists` | 需 `enableGistAPI = true` 与 GitHub `Authorization` 的 Gist 同步代理 |
+| `GET/PATCH /https://api.github.com/gists/{id}` | 需 `enableGistAPI = true` 与 GitHub `Authorization` 的 Gist 同步代理 |
 | 其他路径 | GitHub / Hugging Face 等 URL 代理 |
 
 ## 启动失败
