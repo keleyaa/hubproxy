@@ -1,15 +1,20 @@
 package main
 
 import (
+	"context"
 	"embed"
+	"expvar"
 	"fmt"
 	"log"
 	"mime"
+	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"path"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -29,6 +34,34 @@ var (
 )
 
 var Version = "dev"
+
+// 略短于 docker-compose 的 stop_grace_period(30s),确保在 SIGKILL 前完成收尾
+const shutdownTimeout = 25 * time.Second
+
+var (
+	inFlightRequests = expvar.NewInt("http_in_flight")
+	responsesByClass = expvar.NewMap("http_responses")
+)
+
+func metricsMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		inFlightRequests.Add(1)
+		defer inFlightRequests.Add(-1)
+		c.Next()
+		responsesByClass.Add(fmt.Sprintf("%dxx", c.Writer.Status()/100), 1)
+	}
+}
+
+func initMetricsRoute(router *gin.Engine) {
+	router.GET("/debug/vars", func(c *gin.Context) {
+		// RemoteIP 取直连地址而非 X-Forwarded-For,外部无法伪造;仅允许容器内/本机访问
+		if ip := net.ParseIP(c.RemoteIP()); ip == nil || !ip.IsLoopback() {
+			c.Status(http.StatusNotFound)
+			return
+		}
+		expvar.Handler().ServeHTTP(c.Writer, c.Request)
+	})
+}
 
 var sensitiveGistLogPathPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)(api\.github\.com/gists)/.+`),
@@ -162,9 +195,11 @@ func buildRouter(cfg *config.AppConfig) *gin.Engine {
 		})
 	}))
 
+	router.Use(metricsMiddleware())
 	router.Use(utils.RateLimitMiddleware(globalLimiter))
 
 	initHealthRoutes(router)
+	initMetricsRoute(router)
 	handlers.InitImageTarRoutes(router)
 	registerFrontendRoutes(router, cfg.Server.EnableFrontend)
 	handlers.RegisterSearchRoute(router)
@@ -200,11 +235,11 @@ func main() {
 	fmt.Printf("版本号: %s\n", Version)
 	fmt.Printf("项目地址: https://github.com/keleyaa/hubproxy\n")
 
+	// 不设 WriteTimeout:它限制整个响应时长,会切断慢速客户端的大文件下载;慢连接靠 ReadTimeout 与限流约束
 	server := &http.Server{
-		Addr:         fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port),
-		ReadTimeout:  60 * time.Second,
-		WriteTimeout: 30 * time.Minute,
-		IdleTimeout:  120 * time.Second,
+		Addr:        fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port),
+		ReadTimeout: 60 * time.Second,
+		IdleTimeout: 120 * time.Second,
 	}
 
 	if cfg.Server.EnableH2C {
@@ -219,9 +254,22 @@ func main() {
 		server.Handler = router
 	}
 
-	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		fmt.Fprintf(os.Stderr, "启动服务失败: %v\n", err)
-		os.Exit(1)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	go func() {
+		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			fmt.Fprintf(os.Stderr, "启动服务失败: %v\n", err)
+			os.Exit(1)
+		}
+	}()
+
+	<-ctx.Done()
+	fmt.Printf("收到退出信号,等待进行中的请求完成(最长 %v)\n", shutdownTimeout)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		fmt.Fprintf(os.Stderr, "优雅关闭超时,强制退出: %v\n", err)
 	}
 }
 

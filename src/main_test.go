@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"expvar"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -138,6 +139,43 @@ func TestReadyRoute(t *testing.T) {
 	}
 	if got["ready"] != true || got["service"] != "hubproxy" {
 		t.Fatalf("unexpected ready response: %#v", got)
+	}
+}
+
+func TestMetricsRouteLoopbackOnly(t *testing.T) {
+	router := newTestRouter(t, "")
+
+	// httptest 默认 RemoteAddr 为 192.0.2.1,伪造 X-Forwarded-For 也不能绕过
+	req := httptest.NewRequest(http.MethodGet, "/debug/vars", nil)
+	req.Header.Set("X-Forwarded-For", "127.0.0.1")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("external status = %d, want 404", w.Code)
+	}
+
+	var beforeCount int64
+	if before := responsesByClass.Get("2xx"); before != nil {
+		beforeCount = before.(*expvar.Int).Value()
+	}
+	performRequest(router, http.MethodGet, "/ready", "")
+
+	req = httptest.NewRequest(http.MethodGet, "/debug/vars", nil)
+	req.RemoteAddr = "127.0.0.1:12345"
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("loopback status = %d, want 200", w.Code)
+	}
+
+	var got struct {
+		Responses map[string]int64 `json:"http_responses"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Responses["2xx"] <= beforeCount {
+		t.Fatalf("2xx count = %d, want > %d", got.Responses["2xx"], beforeCount)
 	}
 }
 
