@@ -3,6 +3,12 @@ services:
     image: ghcr.io/keleyaa/hubproxy
     container_name: hubproxy
     restart: always
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    # 与 main.go 的 shutdownTimeout 配合,给进行中的请求留出收尾时间
+    stop_grace_period: 30s
     ports:
       - "5000:5000"
     volumes:
