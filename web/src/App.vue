@@ -6,9 +6,7 @@ import AppShell from '@/components/AppShell.vue'
 <template>
   <AppShell>
     <RouterView v-slot="{ Component, route }">
-      <Transition name="page">
-        <component :is="Component" :key="route.path" />
-      </Transition>
+      <component :is="Component" :key="route.path" />
     </RouterView>
   </AppShell>
 </template>

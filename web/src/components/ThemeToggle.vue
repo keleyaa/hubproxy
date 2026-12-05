@@ -16,13 +16,11 @@ const emit = defineEmits<{ toggle: [] }>()
   <Button
     variant="ghost"
     size="icon"
-    aria-label="切换主题"
+    :aria-label="isDark ? '切换到浅色主题' : '切换到深色主题'"
     :class="cn(buttonClass)"
     @click="emit('toggle')"
   >
-    <Transition name="fade" mode="out-in">
-      <Sun v-if="isDark" key="sun" class="size-4" />
-      <Moon v-else key="moon" class="size-4" />
-    </Transition>
+    <Sun v-if="isDark" class="size-5" aria-hidden="true" />
+    <Moon v-else class="size-5" aria-hidden="true" />
   </Button>
 </template>

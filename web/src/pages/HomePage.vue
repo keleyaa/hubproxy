@@ -1,22 +1,31 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { Check, Clipboard, Container, Link2, Rocket, Sparkles } from 'lucide-vue-next'
+import { computed, nextTick, ref, watch } from 'vue'
+import { RouterLink } from 'vue-router'
+import { Check, ChevronDown, Clipboard, Code2, ExternalLink, X } from 'lucide-vue-next'
+import RouteArtwork from '@/components/RouteArtwork.vue'
 import Button from '@/components/ui/Button.vue'
 import Input from '@/components/ui/Input.vue'
-import PageHero from '@/components/PageHero.vue'
 import { copyText } from '@/lib/utils'
 
+const expanded = ref(false)
+const launchButton = ref<HTMLButtonElement>()
 const input = ref('')
 const output = ref('')
 const error = ref('')
-const copied = ref(false)
-
+const copyState = ref<'idle' | 'copied' | 'failed'>('idle')
+const urlField = ref<HTMLDivElement | null>(null)
+const resultField = ref<HTMLInputElement | null>(null)
+const commandStatus = ref('')
 const host = computed(() => window.location.host)
+const linkStatus = computed(() => {
+  if (copyState.value === 'copied') return '加速链接已复制。'
+  if (copyState.value === 'failed') return '浏览器未允许复制，已选中链接，可手动复制。'
+  return output.value ? '加速链接已生成。' : ''
+})
 
-const features = [
-  { icon: Rocket, label: 'GitHub 加速' },
-  { icon: Container, label: 'Docker 镜像' },
-  { icon: Sparkles, label: 'Hugging Face' },
+const examples = [
+  { label: 'GitHub 安装包', url: 'https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-amd64' },
+  { label: 'Hugging Face 文件', url: 'https://huggingface.co/bert-base-uncased/resolve/main/config.json' },
 ] as const
 
 const dockerExamples = computed(() => [
@@ -60,12 +69,13 @@ function parseSupportedLink(value: string): string | null {
     const hostname = parsed.hostname.toLowerCase()
     if (
       !/^https?:$/.test(parsed.protocol) ||
-      parsed.port ||
+      parsed.port || parsed.username || parsed.password ||
       !allowedHosts.has(hostname) ||
       !isSupportedPath(hostname, parsed.pathname)
     ) {
       return null
     }
+    parsed.hash = ''
     return parsed.toString()
   } catch {
     return null
@@ -99,129 +109,145 @@ function isSupportedPath(hostname: string, pathname: string): boolean {
   }
 }
 
-function formatLink() {
+watch(input, () => {
   error.value = ''
-  copied.value = false
-  const link = input.value.trim()
-  if (!link) {
-    error.value = '请输入有效的链接'
-    output.value = ''
-    return
-  }
-
-  const supportedLink = parseSupportedLink(link)
-  if (supportedLink) {
-    output.value = `https://${host.value}/${supportedLink}`
-    return
-  }
-
-  error.value = '请输入有效的 GitHub / Hugging Face 链接'
   output.value = ''
+  copyState.value = 'idle'
+}, { flush: 'sync' })
+
+function closeComposer() {
+  expanded.value = false
+  launchButton.value?.focus()
+}
+
+function toggleComposer() {
+  if (expanded.value) {
+    closeComposer()
+    return
+  }
+  copyState.value = 'idle'
+  expanded.value = true
+  void nextTick(() => urlField.value?.querySelector('input')?.focus())
+}
+
+function fillLink(value: string) {
+  input.value = value
+  urlField.value?.querySelector('input')?.focus()
+}
+
+function formatLink() {
+  copyState.value = 'idle'
+  const link = input.value.trim()
+  const source = link && parseSupportedLink(link)
+  error.value = source ? '' : link ? '无法生成加速链接。请检查是否为 GitHub 或 Hugging Face 的文件链接。' : '先粘贴原始链接，或试用下方示例。'
+  output.value = source ? `${window.location.origin}/${source}` : ''
+  if (source) void nextTick(() => resultField.value?.focus())
+  else urlField.value?.querySelector('input')?.focus()
 }
 
 async function onCopy() {
-  if (!output.value) return
-  copied.value = await copyText(output.value)
+  const link = output.value
+  if (!link) return
+  const ok = await copyText(link)
+  if (!expanded.value || output.value !== link) return
+  copyState.value = ok ? 'copied' : 'failed'
+  if (!ok) {
+    resultField.value?.focus()
+    resultField.value?.select()
+  }
 }
 
-function onOpen() {
-  if (!output.value) return
-  window.open(output.value, '_blank', 'noopener,noreferrer')
+async function copyCommand(command: string) {
+  commandStatus.value = await copyText(command) ? `已复制：${command}` : '复制失败，请手动选中命令。'
 }
 </script>
 
 <template>
-  <div class="mx-auto max-w-3xl">
-    <PageHero
-      eyebrow="Acceleration Service"
-      title="HubProxy"
-      subtitle="GitHub 文件加速 · Docker 镜像加速 · Hugging Face 资源"
-      gradient
-    >
-      <div class="flex flex-wrap justify-center gap-2 pt-2">
-        <span
-          v-for="item in features"
-          :key="item.label"
-          class="feature-pill"
-        >
-          <component :is="item.icon" class="size-4" />
-          {{ item.label }}
-        </span>
-      </div>
-    </PageHero>
+  <div class="route-home">
+    <section class="route-hero" aria-labelledby="home-title">
+      <RouteArtwork />
+      <header class="route-intro">
+        <h1 id="home-title">下载加速</h1>
+        <p>粘贴 GitHub 或 Hugging Face 文件地址，生成可直接打开的加速链接。</p>
+        <button ref="launchButton" class="route-launch pressable" type="button" aria-controls="link-composer" :aria-expanded="expanded" @click="toggleComposer">
+          {{ expanded ? '收起加速表单' : '加速链接' }}<ChevronDown class="size-5" aria-hidden="true" />
+        </button>
+      </header>
 
-    <section class="surface-panel field-block">
-      <div class="flex flex-col gap-3 sm:flex-row">
-        <Input
-          v-model="input"
-          id="proxy-url"
-          name="proxy-url"
-          class="sm:flex-1"
-          placeholder="粘贴 GitHub / Hugging Face 原始链接"
-          @keyup.enter="formatLink"
-        />
-        <Button @click="formatLink">获取加速链接</Button>
-      </div>
-
-      <Transition name="fade" mode="out-in">
-        <p v-if="error" key="error" class="text-center text-destructive">{{ error }}</p>
-        <div v-else-if="output" key="output" class="space-y-4 pt-2" aria-live="polite">
-          <div class="flex items-center justify-center gap-2 font-medium text-primary">
-            <Check class="size-4" />
-            加速链接已生成
-          </div>
-          <p class="break-all rounded-lg border border-border bg-muted/40 px-4 py-3.5 font-mono">
-            {{ output }}
-          </p>
-          <div class="flex flex-wrap justify-center gap-2">
-            <Button variant="secondary" size="sm" @click="onCopy">
-              <Clipboard class="size-4" />
-              {{ copied ? '已复制' : '复制链接' }}
-            </Button>
-            <Button variant="secondary" size="sm" @click="onOpen">
-              <Link2 class="size-4" />
-              打开链接
-            </Button>
-          </div>
-        </div>
-      </Transition>
-    </section>
-
-    <section class="space-y-6 pt-12">
-      <div class="space-y-1 text-center">
-        <h2 class="section-kicker">
-          Docker 镜像加速
-        </h2>
-        <p class="text-muted-foreground">
-          在镜像名前加上本站域名，一行命令即可加速拉取
-        </p>
-      </div>
-
-      <div class="terminal-block">
-        <div class="terminal-header">
-          <span class="terminal-dot" />
-          <span class="terminal-dot" />
-          <span class="terminal-dot" />
-          <span class="ml-2 text-xs text-muted-foreground">shell</span>
-        </div>
-        <div class="terminal-body">
-          <div
-            v-for="item in dockerExamples"
-            :key="item.id"
-            class="terminal-example"
-          >
-            <span class="example-tag">{{ item.label }}</span>
-            <p class="font-mono leading-relaxed">
-              <span class="text-muted-foreground">$ </span>
-              <span class="text-muted-foreground/70 line-through decoration-muted-foreground/40">{{ item.original }}</span>
-            </p>
-            <p class="font-mono leading-relaxed">
-              <span class="text-muted-foreground">$ </span>
-              <span class="text-primary">{{ item.accelerated }}</span>
-            </p>
-          </div>
+      <div id="link-composer" class="route-reveal" :inert="!expanded">
+        <div class="route-reveal__clip">
+          <section class="route-composer" aria-labelledby="composer-title" @keydown.esc.stop.prevent="closeComposer">
+            <header class="route-composer-heading">
+              <h2 id="composer-title">加速链接</h2>
+              <Button size="icon" variant="secondary" class="rounded-full" aria-label="关闭加速表单" @click="closeComposer">
+                <X class="size-5" aria-hidden="true" />
+              </Button>
+            </header>
+            <form novalidate @submit.prevent="formatLink">
+              <label for="proxy-url" class="field-label mb-2">原始文件链接</label>
+              <div ref="urlField" class="relative min-w-0">
+                <Input id="proxy-url" v-model="input" name="proxy-url" class="h-12 pr-12" placeholder="https://github.com/…"
+                  autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url"
+                  :aria-invalid="!!error" :aria-describedby="error ? 'proxy-error' : 'proxy-hint'" />
+                <button v-if="input" type="button" class="input-clear pressable" aria-label="清空原始链接" @click="fillLink('')">
+                  <X class="size-4" aria-hidden="true" />
+                </button>
+              </div>
+              <p v-if="error" id="proxy-error" class="mt-2 text-sm text-destructive" role="alert">{{ error }}</p>
+              <p v-else id="proxy-hint" class="mt-2 text-sm text-muted-foreground">支持 Release 附件、Raw 文件和 Hugging Face 文件。</p>
+              <div class="route-form-actions">
+                <div class="flex flex-wrap gap-2">
+                  <Button v-for="example in examples" :key="example.url" size="sm" variant="secondary" @click="fillLink(example.url)">{{ example.label }}</Button>
+                </div>
+                <Button type="submit" size="sm">生成链接</Button>
+              </div>
+            </form>
+            <p class="sr-only" role="status">{{ linkStatus }}</p>
+            <div class="route-reveal" :inert="!output">
+              <div class="route-reveal__clip">
+                <section class="route-result" aria-labelledby="proxy-result-label">
+                  <label id="proxy-result-label" for="proxy-result" class="field-label mb-2">加速地址</label>
+                  <input id="proxy-result" ref="resultField" :value="output" readonly name="proxy-result" class="result-url" translate="no" />
+                  <div class="mt-3 flex flex-wrap justify-end gap-2">
+                    <Button size="sm" variant="outline" class="route-copy" :data-copied="copyState === 'copied'"
+                      :aria-label="copyState === 'copied' ? '已复制' : '复制链接'" @click="onCopy">
+                      <span class="route-copy__labels" aria-hidden="true">
+                        <span><Clipboard class="size-4" />复制链接</span>
+                        <span><Check class="size-4" />已复制</span>
+                      </span>
+                    </Button>
+                    <a :href="output || undefined" target="_blank" rel="noopener noreferrer" class="action-link" aria-label="在新标签页打开加速链接">
+                      打开 <ExternalLink class="size-4" aria-hidden="true" />
+                    </a>
+                  </div>
+                  <p v-if="copyState === 'failed'" class="mt-2 text-sm text-muted-foreground">{{ linkStatus }}</p>
+                </section>
+              </div>
+            </div>
+          </section>
         </div>
       </div>
     </section>
+
+    <section class="home-download-guide" aria-labelledby="download-guide-title">
+      <h2 id="download-guide-title" class="text-lg font-semibold">GitHub 与 Hugging Face 下载指南</h2>
+      <p>在 GitHub Release 中复制附件地址，或打开仓库文件的 Raw 链接；在 Hugging Face 的文件列表中，复制模型权重或配置文件的下载链接。把文件链接粘贴到上方，即可生成加速地址。</p>
+      <p>手里只有 GitHub 仓库地址？先<RouterLink to="/releases">查找 GitHub Release 附件</RouterLink>，不用逐个版本翻找。</p>
+    </section>
+
+    <details class="home-command-guide">
+      <summary class="font-semibold"><Code2 class="mr-2 inline size-5 align-text-bottom text-primary" aria-hidden="true" />Docker 拉取命令示例</summary>
+      <p class="mb-3 text-sm text-muted-foreground">在镜像名前加上本站域名，再用 <code translate="no">docker pull</code> 拉取。也可以<RouterLink to="/search" class="text-primary underline underline-offset-2">搜索 Docker Hub 镜像</RouterLink>，或<RouterLink to="/images" class="text-primary underline underline-offset-2">下载 Docker 离线镜像</RouterLink>。</p>
+      <div class="divide-y divide-border border-t">
+        <div v-for="item in dockerExamples" :key="item.id" class="flex flex-wrap items-center justify-between gap-2 py-3">
+          <div class="min-w-0 flex-1">
+            <p class="text-xs text-muted-foreground">{{ item.label }} · {{ item.original }}</p>
+            <code class="break-all text-sm">{{ item.accelerated }}</code>
+          </div>
+          <Button size="sm" variant="outline" :aria-label="`复制${item.label}拉取命令`" @click="copyCommand(item.accelerated)">复制命令</Button>
+        </div>
+      </div>
+      <p role="status" class="text-sm text-muted-foreground">{{ commandStatus }}</p>
+    </details>
   </div>
 </template>
