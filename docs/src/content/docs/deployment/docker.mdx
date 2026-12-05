@@ -37,6 +37,22 @@ caddy:    对外 443，反代 hubproxy:5000
 hubproxy: 仅内网暴露 5000，不映射到宿主机公网
 ```
 
+## 可选：挂载磁盘缓存
+
+准备一个**独立**的缓存目录，例如 `./cache`，确保容器 UID/GID `10001` 可读写。然后在 Compose 原有的 `volumes` 中增加 `./cache:/var/cache/hubproxy`，无需取消 `read_only: true`。示例配置：
+
+```toml
+[artifactCache]
+dir = "/var/cache/hubproxy"
+dockerBlobs = true
+githubReleases = false
+maxBytes = 2147483648
+maxObjectBytes = 268435456
+ttl = "24h"
+```
+
+多个实例不要共用同一个目录；重启会校验已有缓存文件，耗时取决于磁盘和缓存量。[配置参考](/configuration/reference/)
+
 ## 健康检查
 
 镜像内置 `/ready` Docker `HEALTHCHECK`。Docker Compose 和其他编排器可以通过镜像 health status 在将流量转给 HubProxy 前等待其完成启动。

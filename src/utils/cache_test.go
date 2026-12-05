@@ -1,6 +1,9 @@
 package utils
 
 import (
+	"hubproxy/config"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -54,5 +57,38 @@ func TestBuildCacheKeyStable(t *testing.T) {
 	c := BuildCacheKey("p", "other")
 	if a != b || a == c {
 		t.Fatalf("unexpected keys: %q %q %q", a, b, c)
+	}
+}
+
+func TestCacheBounds(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte("[tokenCache]\nmaxEntries = 2\nmaxBytes = 4\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := config.LoadConfig(); err != nil {
+			t.Error(err)
+		}
+	})
+	t.Setenv("CONFIG_PATH", path)
+	if err := config.LoadConfig(); err != nil {
+		t.Fatal(err)
+	}
+
+	c := &UniversalCache{}
+	c.Set("a", []byte("abc"), "", nil, time.Minute)
+	c.Set("b", []byte("xx"), "", nil, time.Minute)
+	if c.Get("b") != nil {
+		t.Fatal("cache exceeded byte limit")
+	}
+	c.Set("b", []byte("x"), "", nil, time.Minute)
+	c.Set("c", nil, "", nil, time.Minute)
+	if c.Get("c") != nil {
+		t.Fatal("cache exceeded entry limit")
+	}
+	c.cleanup(time.Now().Add(2 * time.Minute))
+	c.Set("c", []byte("abcd"), "", nil, time.Minute)
+	if c.Get("c") == nil {
+		t.Fatal("expired data did not release capacity")
 	}
 }

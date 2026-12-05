@@ -1,7 +1,13 @@
 package handlers
 
 import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,6 +15,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/go-containerregistry/pkg/v1/random"
 )
 
 func TestDownloadDebouncer(t *testing.T) {
@@ -91,6 +98,7 @@ func TestWriteDownloadErrorSkipsJSONAfterBodyStarted(t *testing.T) {
 	t.Run("before write returns json", func(t *testing.T) {
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodGet, "/api/image/download", nil)
 		writeDownloadError(c, errors.New("boom"), "镜像下载失败")
 		if w.Code != http.StatusInternalServerError {
 			t.Fatalf("status = %d", w.Code)
@@ -104,6 +112,7 @@ func TestWriteDownloadErrorSkipsJSONAfterBodyStarted(t *testing.T) {
 	t.Run("after write skips json", func(t *testing.T) {
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodGet, "/api/image/download", nil)
 		if _, err := c.Writer.Write([]byte("tar-bytes")); err != nil {
 			t.Fatal(err)
 		}
@@ -112,4 +121,63 @@ func TestWriteDownloadErrorSkipsJSONAfterBodyStarted(t *testing.T) {
 			t.Fatalf("body corrupted: %q", got)
 		}
 	})
+}
+
+func TestBatchArchiveReusesSharedLayers(t *testing.T) {
+	img, err := random.Image(128, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	archive := tar.NewWriter(&buf)
+	written := make(map[string]bool)
+	is := &ImageStreamer{}
+	opts := &StreamOptions{UseCompressedLayers: true}
+	for _, tag := range []string{"first:latest", "second:latest"} {
+		manifest, _, err := is.processImageForBatch(context.Background(), img, archive, tag, opts, written)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(manifest["Layers"].([]string)) != 1 {
+			t.Fatal("missing layer in manifest")
+		}
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reader := tar.NewReader(&buf)
+	layers := 0
+	for {
+		h, err := reader.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasSuffix(h.Name, "/layer.tar") {
+			layers++
+		}
+	}
+	if layers != 1 {
+		t.Fatalf("archive has %d copies of shared layer", layers)
+	}
+}
+
+func TestArchiveContentDigestTrailer(t *testing.T) {
+	const body = "archive bytes"
+	r := gin.New()
+	r.GET("/archive", func(c *gin.Context) {
+		if err := writeArchiveWithDigest(c, func(w io.Writer) error { _, err := io.WriteString(w, body); return err }); err != nil {
+			t.Error(err)
+		}
+	})
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest("GET", "/archive", nil))
+	res := w.Result()
+	defer res.Body.Close()
+	digest := sha256.Sum256([]byte(body))
+	if got := res.Trailer.Get("Content-Digest"); got != "sha-256=:"+base64.StdEncoding.EncodeToString(digest[:])+":" {
+		t.Fatalf("trailer = %q", got)
+	}
 }

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
-import { Container, Github, Menu, Rocket, Search, X } from 'lucide-vue-next'
+import { Activity, Container, Github, Menu, PackageOpen, Rocket, Search, X } from 'lucide-vue-next'
+import { fetchServiceInfo } from '@/api'
 import Button from '@/components/ui/Button.vue'
 import ThemeToggle from '@/components/ThemeToggle.vue'
 
@@ -10,11 +11,15 @@ const route = useRoute()
 const isDark = ref(false)
 const menuOpen = ref(false)
 
-const links = [
+const showStatus = ref(false)
+
+const links = computed(() => [
   { to: '/', label: 'GitHub 加速', icon: Rocket },
   { to: '/images', label: '离线镜像', icon: Container },
   { to: '/search', label: '镜像搜索', icon: Search },
-] as const
+  { to: '/releases', label: 'Release 下载', icon: PackageOpen },
+  ...(showStatus.value ? [{ to: '/status', label: '状态', icon: Activity }] : []),
+])
 
 const currentPath = computed(() => route.path)
 
@@ -33,6 +38,7 @@ function closeMenu() {
 }
 
 onMounted(() => {
+  void fetchServiceInfo().then((data) => { showStatus.value = data.status_enabled }).catch(() => {})
   const saved = localStorage.getItem(STORAGE_KEY)
   if (saved === 'dark' || saved === 'light') {
     applyTheme(saved === 'dark')
@@ -55,7 +61,7 @@ onMounted(() => {
           <span>HubProxy</span>
         </RouterLink>
 
-        <nav class="hidden items-center gap-1.5 md:flex">
+        <nav class="hidden items-center gap-1.5 lg:flex">
           <RouterLink
             v-for="link in links"
             :key="link.to"
@@ -69,7 +75,7 @@ onMounted(() => {
           <ThemeToggle :is-dark="isDark" button-class="ml-1" @toggle="toggleTheme" />
         </nav>
 
-        <div class="flex items-center gap-0.5 md:hidden">
+        <div class="flex items-center gap-0.5 lg:hidden">
           <ThemeToggle :is-dark="isDark" @toggle="toggleTheme" />
           <Button variant="ghost" size="icon" aria-label="菜单" @click="menuOpen = !menuOpen">
             <Transition name="fade" mode="out-in">
@@ -81,7 +87,7 @@ onMounted(() => {
       </div>
 
       <Transition name="menu">
-        <div v-if="menuOpen" class="border-t border-border px-5 py-2 md:hidden">
+        <div v-if="menuOpen" class="border-t border-border px-5 py-2 lg:hidden">
           <div class="flex flex-col gap-1">
             <RouterLink
               v-for="link in links"

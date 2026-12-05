@@ -21,6 +21,16 @@ const router = createRouter({
       component: SearchPage,
       meta: { title: '镜像搜索' },
     },
+    {
+      path: '/releases',
+      component: () => import('@/pages/ReleasesPage.vue'),
+      meta: { title: 'GitHub Release' },
+    },
+    {
+      path: '/status',
+      component: () => import('@/pages/StatusPage.vue'),
+      meta: { title: '服务状态' },
+    },
   ],
   scrollBehavior(to, from, savedPosition) {
     if (savedPosition) return savedPosition

@@ -45,6 +45,7 @@ export interface PrepareDownloadResponse {
 
 export interface ImageInfoResponse {
   success: boolean
+  data?: { preview?: { platform: string; compressed_layer_bytes: number; manifest_digest: string } }
 }
 
 export interface Repository {
@@ -91,8 +92,12 @@ export function prepareSingleDownload(params: {
   return getJSON<PrepareDownloadResponse>(`/api/image/download?${q}`)
 }
 
-export function fetchImageInfo(image: string) {
+export function fetchImageInfo(image: string, platform?: string) {
   const q = new URLSearchParams({ image })
+  if (platform !== undefined) {
+    q.set('preview', '1')
+    q.set('platform', platform)
+  }
   return getJSON<ImageInfoResponse>(`/api/image/info?${q}`)
 }
 
@@ -134,4 +139,26 @@ export function triggerDownload(url: string) {
   document.body.appendChild(link)
   link.click()
   document.body.removeChild(link)
+}
+
+export interface GitHubRelease {
+  tag: string
+  name: string
+  published_at: string
+  prerelease: boolean
+  assets: Array<{ name: string; size: number; url: string; digest?: string }>
+}
+
+export function fetchReleases(owner: string, repo: string, page: number) {
+  return getJSON<{ releases: GitHubRelease[]; has_more: boolean }>(
+    `/api/releases/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}?page=${page}`,
+  )
+}
+
+export function fetchServiceInfo() {
+  return getJSON<{ status_enabled: boolean }>('/ready')
+}
+
+export function fetchServiceStatus() {
+  return getJSON<{ version: string; uptime_sec: number; upstreams: Record<string, string> }>('/api/status')
 }

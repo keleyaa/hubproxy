@@ -377,3 +377,27 @@ enableFrontend = true
 		t.Fatalf("SPA shell missing: %s", w.Body.String())
 	}
 }
+
+func TestStatusAndPrometheusOptIn(t *testing.T) {
+	for _, tc := range []struct {
+		conf string
+		want int
+	}{{"", 404}, {"[server]\nenableStatus = true\nenablePrometheus = true\n", 200}} {
+		router := newTestRouter(t, tc.conf)
+		for _, path := range []string{"/status", "/api/status", "/metrics"} {
+			req := httptest.NewRequest("GET", path, nil)
+			req.RemoteAddr = "127.0.0.1:1234"
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			if w.Code != tc.want {
+				t.Fatalf("%s status=%d, want %d", path, w.Code, tc.want)
+			}
+			if path == "/metrics" && tc.want == 200 && !strings.Contains(w.Body.String(), "hubproxy_upstream_response_bytes_total") {
+				t.Fatal("metric missing")
+			}
+		}
+		if w := performRequest(router, "GET", "/metrics", ""); w.Code != 404 {
+			t.Fatalf("remote metrics status=%d", w.Code)
+		}
+	}
+}

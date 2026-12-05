@@ -116,21 +116,24 @@ curl -L -O "https://example.com/https://huggingface.co/bert-base-uncased/resolve
 
 Web 界面包含：
 
-- 加速链接生成与复制
-- 单镜像 / 批量离线镜像下载
+- 加速链接生成与复制，GitHub Release 浏览、附件筛选和摘要查看
+- 单镜像平台和压缩层大小预览，单镜像 / 批量离线下载
 - Docker Hub 镜像搜索、标签、架构和拉取命令
+- 可选公开状态页
 
 ## 能力边界
 
 这些限制会直接影响部署和使用方式：
 
 - Docker Registry 当前使用匿名拉取，无法代理需要认证的私有镜像。
-- Docker blob 不支持 layer 内 HTTP Range；客户端仍可并行拉取不同 layer。
-- GitHub / Hugging Face 文件支持 HTTP Range 和断点续传。
+- Docker Blob 已命中磁盘缓存时支持 HTTP Range；磁盘缓存默认关闭，冷缓存不支持 layer 内 Range。
+- GitHub / Hugging Face 文件支持 HTTP Range 和断点续传。开启 Release 缓存后仍需要向上游确认文件版本。
 - Sub-Store 的私有 Gist 同步需显式开启 `[access].enableGistAPI`；该路径会将客户端 GitHub 令牌仅转发给 `api.github.com`，应只用于可信的自托管实例。
 - 单文件大小默认上限为 2 GiB，可通过 `[server].fileSize` 调整。
-- 批量离线镜像默认最多 10 个，可通过 `[download].maxImages` 调整。
-- 离线镜像 prepare token 有效期为 2 分钟，并绑定客户端 IP 与 User-Agent。
+- 批量离线镜像默认最多 10 个，可通过 `[download].maxImages` 调整；同一归档内相同层只写一次。
+- 离线镜像 prepare token 有效期为 2 分钟，并绑定客户端 IP 与 User-Agent。成功传输附带 `Content-Digest` trailer，客户端和反代须支持透传才能读取。
+
+磁盘缓存、下载限制及监控选项见[配置参考](docs/src/content/docs/configuration/reference.mdx)。
 
 ## 配置与文档
 

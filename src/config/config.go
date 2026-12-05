@@ -21,15 +21,26 @@ type RegistryMapping struct {
 	Enabled  bool   `toml:"enabled"`
 }
 
+type ArtifactCacheConfig struct {
+	Dir            string `toml:"dir"`
+	DockerBlobs    bool   `toml:"dockerBlobs"`
+	GitHubReleases bool   `toml:"githubReleases"`
+	MaxBytes       int64  `toml:"maxBytes"`
+	MaxObjectBytes int64  `toml:"maxObjectBytes"`
+	TTL            string `toml:"ttl"`
+}
+
 // AppConfig 应用配置结构体
 type AppConfig struct {
 	Server struct {
-		Host           string   `toml:"host"`
-		Port           int      `toml:"port"`
-		FileSize       int64    `toml:"fileSize"`
-		EnableH2C      bool     `toml:"enableH2C"`
-		EnableFrontend bool     `toml:"enableFrontend"`
-		TrustedProxies []string `toml:"trustedProxies"`
+		Host             string   `toml:"host"`
+		Port             int      `toml:"port"`
+		FileSize         int64    `toml:"fileSize"`
+		EnableH2C        bool     `toml:"enableH2C"`
+		EnableFrontend   bool     `toml:"enableFrontend"`
+		EnableStatus     bool     `toml:"enableStatus"`
+		EnablePrometheus bool     `toml:"enablePrometheus"`
+		TrustedProxies   []string `toml:"trustedProxies"`
 	} `toml:"server"`
 
 	RateLimit struct {
@@ -50,14 +61,20 @@ type AppConfig struct {
 	} `toml:"access"`
 
 	Download struct {
-		MaxImages int `toml:"maxImages"`
+		MaxImages     int    `toml:"maxImages"`
+		MaxConcurrent int    `toml:"maxConcurrent"`
+		IdleTimeout   string `toml:"idleTimeout"`
 	} `toml:"download"`
 
 	Registries map[string]RegistryMapping `toml:"registries"`
 
+	ArtifactCache ArtifactCacheConfig `toml:"artifactCache"`
+
 	TokenCache struct {
 		Enabled    bool   `toml:"enabled"`
 		DefaultTTL string `toml:"defaultTTL"`
+		MaxEntries int    `toml:"maxEntries"`
+		MaxBytes   int64  `toml:"maxBytes"`
 	} `toml:"tokenCache"`
 }
 
@@ -75,12 +92,14 @@ var (
 func DefaultConfig() *AppConfig {
 	return &AppConfig{
 		Server: struct {
-			Host           string   `toml:"host"`
-			Port           int      `toml:"port"`
-			FileSize       int64    `toml:"fileSize"`
-			EnableH2C      bool     `toml:"enableH2C"`
-			EnableFrontend bool     `toml:"enableFrontend"`
-			TrustedProxies []string `toml:"trustedProxies"`
+			Host             string   `toml:"host"`
+			Port             int      `toml:"port"`
+			FileSize         int64    `toml:"fileSize"`
+			EnableH2C        bool     `toml:"enableH2C"`
+			EnableFrontend   bool     `toml:"enableFrontend"`
+			EnableStatus     bool     `toml:"enableStatus"`
+			EnablePrometheus bool     `toml:"enablePrometheus"`
+			TrustedProxies   []string `toml:"trustedProxies"`
 		}{
 			Host:           "0.0.0.0",
 			Port:           5000,
@@ -115,9 +134,12 @@ func DefaultConfig() *AppConfig {
 			EnableGistAPI: false,
 		},
 		Download: struct {
-			MaxImages int `toml:"maxImages"`
+			MaxImages     int    `toml:"maxImages"`
+			MaxConcurrent int    `toml:"maxConcurrent"`
+			IdleTimeout   string `toml:"idleTimeout"`
 		}{
-			MaxImages: 10,
+			MaxImages:   10,
+			IdleTimeout: "2m",
 		},
 		Registries: map[string]RegistryMapping{
 			"ghcr.io": {
@@ -145,12 +167,17 @@ func DefaultConfig() *AppConfig {
 				Enabled:  true,
 			},
 		},
+		ArtifactCache: ArtifactCacheConfig{MaxBytes: 2 << 30, MaxObjectBytes: 256 << 20, TTL: "24h"},
 		TokenCache: struct {
 			Enabled    bool   `toml:"enabled"`
 			DefaultTTL string `toml:"defaultTTL"`
+			MaxEntries int    `toml:"maxEntries"`
+			MaxBytes   int64  `toml:"maxBytes"`
 		}{
 			Enabled:    true,
 			DefaultTTL: "20m",
+			MaxEntries: 2048,
+			MaxBytes:   32 << 20,
 		},
 	}
 }
@@ -313,6 +340,19 @@ func overrideFromEnv(cfg *AppConfig) {
 }
 
 func validateConfig(cfg *AppConfig) error {
+	cache := cfg.ArtifactCache
+	if cache.DockerBlobs || cache.GitHubReleases {
+		ttl, err := time.ParseDuration(cache.TTL)
+		if strings.TrimSpace(cache.Dir) == "" || cache.MaxBytes <= 0 || cache.MaxObjectBytes <= 0 || cache.MaxObjectBytes > cache.MaxBytes || err != nil || ttl <= 0 {
+			return fmt.Errorf("invalid artifactCache directory, size limits or TTL")
+		}
+	}
+	if d, err := time.ParseDuration(cfg.Download.IdleTimeout); err != nil || d < 0 {
+		return fmt.Errorf("invalid download.idleTimeout")
+	}
+	if cfg.Download.MaxConcurrent < 0 || cfg.TokenCache.MaxEntries < 1 || cfg.TokenCache.MaxBytes < 1 {
+		return fmt.Errorf("download.maxConcurrent must be nonnegative, tokenCache limits must be positive")
+	}
 	for _, proxy := range cfg.Server.TrustedProxies {
 		proxy = strings.TrimSpace(proxy)
 		if proxy == "" {

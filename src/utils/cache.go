@@ -3,6 +3,7 @@ package utils
 import (
 	"crypto/md5"
 	"encoding/json"
+	"expvar"
 	"fmt"
 	"strings"
 	"sync"
@@ -12,6 +13,8 @@ import (
 	"hubproxy/config"
 )
 
+var cacheEvents = expvar.NewMap("memory_cache_events")
+
 // CachedItem 通用缓存项
 type CachedItem struct {
 	Data        []byte
@@ -20,31 +23,60 @@ type CachedItem struct {
 	ExpiresAt   time.Time
 }
 
-// UniversalCache 通用缓存
+// UniversalCache 使用容量限制保护服务内存；达到上限时不接纳新条目。
 type UniversalCache struct {
-	cache sync.Map
+	mu    sync.Mutex
+	cache map[string]*CachedItem
+	bytes int64
 }
 
 var GlobalCache = &UniversalCache{}
 
-// Get 获取缓存项
-func (c *UniversalCache) Get(key string) *CachedItem {
-	if v, ok := c.cache.Load(key); ok {
-		if cached := v.(*CachedItem); time.Now().Before(cached.ExpiresAt) {
-			return cached
-		}
-		c.cache.Delete(key)
+func (c *UniversalCache) deleteLocked(key string) {
+	if item := c.cache[key]; item != nil {
+		c.bytes -= int64(len(item.Data))
+		delete(c.cache, key)
 	}
+}
+
+func (c *UniversalCache) Get(key string) *CachedItem {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if item := c.cache[key]; item != nil {
+		if time.Now().Before(item.ExpiresAt) {
+			cacheEvents.Add("hit", 1)
+			return item
+		}
+		c.deleteLocked(key)
+	}
+	cacheEvents.Add("miss", 1)
 	return nil
 }
 
 func (c *UniversalCache) Set(key string, data []byte, contentType string, headers map[string]string, ttl time.Duration) {
-	c.cache.Store(key, &CachedItem{
-		Data:        data,
-		ContentType: contentType,
-		Headers:     headers,
-		ExpiresAt:   time.Now().Add(ttl),
-	})
+	limits := config.GetConfig().TokenCache
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.deleteLocked(key)
+	if ttl <= 0 || int64(len(data)) > limits.MaxBytes || len(c.cache) >= limits.MaxEntries || int64(len(data)) > limits.MaxBytes-c.bytes {
+		cacheEvents.Add("rejected", 1)
+		return
+	}
+	if c.cache == nil {
+		c.cache = make(map[string]*CachedItem)
+	}
+	c.cache[key] = &CachedItem{Data: data, ContentType: contentType, Headers: headers, ExpiresAt: time.Now().Add(ttl)}
+	c.bytes += int64(len(data))
+}
+
+func (c *UniversalCache) cleanup(now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for key, item := range c.cache {
+		if !now.Before(item.ExpiresAt) {
+			c.deleteLocked(key)
+		}
+	}
 }
 
 func (c *UniversalCache) GetToken(key string) string {
@@ -145,21 +177,8 @@ func init() {
 	go func() {
 		ticker := time.NewTicker(20 * time.Minute)
 		defer ticker.Stop()
-
-		for range ticker.C {
-			now := time.Now()
-			expiredKeys := make([]string, 0)
-
-			GlobalCache.cache.Range(func(key, value interface{}) bool {
-				if cached := value.(*CachedItem); now.After(cached.ExpiresAt) {
-					expiredKeys = append(expiredKeys, key.(string))
-				}
-				return true
-			})
-
-			for _, key := range expiredKeys {
-				GlobalCache.cache.Delete(key)
-			}
+		for now := range ticker.C {
+			GlobalCache.cleanup(now)
 		}
 	}()
 }

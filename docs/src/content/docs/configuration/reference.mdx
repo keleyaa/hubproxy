@@ -25,7 +25,7 @@ description: HubProxy 配置文件完整参考。
 | `requestLimit` | int | `500` | 每 IP 每周期允许请求数 |
 | `periodHours` | float | `3.0` | 限流周期（小时） |
 
-IPv4 按完整 IP 计数，IPv6 按 `/64` 网段计数。前端静态路由与元数据（`/`、`/images`、`/search`、`/favicon.ico`、`/hubproxy-logo.svg`、`/robots.txt`、`/llms.txt`、`/assets/*`）以及 `/ready` 不计入限流；API 与代理请求会计入。
+IPv4 按完整 IP 计数，IPv6 按 `/64` 网段计数。前端静态路由与元数据（`/`、`/images`、`/search`、`/releases`、`/status`、`/favicon.ico`、`/hubproxy-logo.svg`、`/robots.txt`、`/llms.txt`、`/assets/*`）以及 `/ready` 不计入限流；API 与代理请求会计入。
 
 :::note
 Docker 拉取一个镜像会请求多个 layer，每个 HTTP 请求均消耗限流配额。
@@ -93,6 +93,27 @@ Manifest 缓存 TTL 规则：
 
 匿名 `GET /token` 响应按上游 `expires_in` 缓存。携带客户端凭据的请求会绕过缓存，且这些凭据绝不会转发到上游。
 
+## 下载控制、磁盘缓存与监控
+
+- `[download].maxConcurrent` 默认 `0`（不限）。超过传输并发上限时返回 `503` 和 `Retry-After`；健康检查、Gist API 和镜像元数据不占用名额。
+- `[download].idleTimeout` 默认 `"2m"`。限制单次上游读取和下游写入的等待时间，不限制整个下载；`"0s"` 为关闭。
+- `[tokenCache].maxEntries`、`maxBytes` 默认 `2048` 条、`33554432` 数据字节；Token、Manifest 和 Release 列表共用该容量，不包含 Go 对象开销。
+- `[server].enableStatus` 默认关闭。开启后 `/api/status` 与 `/status` 会展示最近 10 分钟的上游观测，不发送主动探测。禁用前端时仅开放 API。
+- `[server].enablePrometheus` 默认关闭。开启后 `/metrics` 输出 Prometheus 文本指标，和 `/debug/vars` 一样只接受直连回环地址；反代不要向公网转发运维端点。
+
+`[artifactCache]` 默认关闭。启用任一类缓存时要配置专用可写目录；不可由多个实例共享。初始化失败时服务回退到直接代理。
+
+| 键 | 默认值 | 说明 |
+|----|--------|------|
+| `dir` | `""` | 父目录，文件保存在自动创建的 `hubproxy-cache-v1` 子目录 |
+| `dockerBlobs` | `false` | 缓存匿名 Docker Blob，按仓库与 SHA-256 隔离 |
+| `githubReleases` | `false` | 缓存符合条件的公开 Release；不缓存 Gist、带凭据或部分响应 |
+| `maxBytes` | `2147483648` | 已保存文件与正在写入文件的逻辑字节总上限，包含元数据 |
+| `maxObjectBytes` | `268435456` | 单对象入缓存上限，不限制正常代理 |
+| `ttl` | `"24h"` | 最大存活时间；Release 还受上游缓存约束。空间不足时优先淘汰近期未访问对象 |
+
+Docker Blob 仅热缓存支持 Range。命中仍向上游发送 HEAD，确认该仓库的匿名访问权限后才读取本地正文。Release 下载每次都跟随重定向，用最终响应的强 ETag 和长度确认版本；命中后节省正文传输，不能离线回退。Release 的 Range 仍由上游处理。并发冷请求只有一个能写入缓存，但仍可能各自访问上游。
+
 ## HTTP 端点
 
 | 路径 | 说明 |
@@ -100,12 +121,15 @@ Manifest 缓存 TTL 规则：
 | `GET /ready` | 健康检查，返回 `ready`、`version`、`uptime_sec` 等（不计入 IP 限流） |
 | `GET /api/search?q=...` | Docker Hub 镜像搜索 |
 | `GET /api/tags/:namespace/:name` | 镜像标签列表 |
-| `GET /api/image/info?image=...` | 镜像元信息 |
+| `GET /api/image/info?image=...` | 镜像元信息；附加 `preview=1&platform=linux/amd64` 查询实际选定平台和压缩层大小 |
+| `GET /api/releases/:owner/:repo?page=1` | 查询公开 GitHub Releases，受 GitHub 匿名 API 配额限制 |
+| `GET /api/status` | 可选公开状态数据 |
+| `GET /debug/vars`、`GET /metrics` | 回环指标；后者默认关闭 |
 | `GET /api/image/download?mode=prepare` | 申请单镜像离线包 token |
 | `GET /api/image/download?token=...` | 下载单镜像 tar |
 | `POST /api/image/batch?mode=prepare` | 申请批量离线包 token |
 | `GET /api/image/batch?token=...` | 下载批量 tar |
-| `GET or HEAD /v2/*` | 匿名 Docker Registry API v2 拉取代理（不支持 `Range`、push 或私有镜像认证） |
+| `GET or HEAD /v2/*` | 匿名 Docker Registry API v2 拉取代理（热缓存 Blob 支持 `Range`，不支持 push 或私有镜像认证） |
 | `GET /token` | 匿名 Docker 上游 token 代理 |
 | `GET/POST /https://api.github.com/gists` | 需 `enableGistAPI = true` 与 GitHub `Authorization` 的 Gist 同步代理 |
 | `GET/PATCH /https://api.github.com/gists/{id}` | 需 `enableGistAPI = true` 与 GitHub `Authorization` 的 Gist 同步代理 |

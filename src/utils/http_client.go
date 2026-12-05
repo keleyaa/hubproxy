@@ -17,6 +17,7 @@ var (
 // InitHTTPClients 初始化HTTP客户端
 func InitHTTPClients() {
 	cfg := config.GetConfig()
+	idleTimeout, _ := time.ParseDuration(cfg.Download.IdleTimeout)
 
 	if p := cfg.Access.Proxy; p != "" {
 		os.Setenv("HTTP_PROXY", p)
@@ -24,7 +25,7 @@ func InitHTTPClients() {
 	}
 
 	globalHTTPClient = &http.Client{
-		Transport: &http.Transport{
+		Transport: &observedTransport{idleTimeout: idleTimeout, base: &http.Transport{
 			Proxy: http.ProxyFromEnvironment,
 			DialContext: (&net.Dialer{
 				Timeout:   30 * time.Second,
@@ -36,12 +37,12 @@ func InitHTTPClients() {
 			TLSHandshakeTimeout:   10 * time.Second,
 			ExpectContinueTimeout: 1 * time.Second,
 			ResponseHeaderTimeout: 300 * time.Second,
-		},
+		}},
 	}
 
 	searchHTTPClient = &http.Client{
 		Timeout: 10 * time.Second,
-		Transport: &http.Transport{
+		Transport: &observedTransport{idleTimeout: idleTimeout, base: &http.Transport{
 			Proxy: http.ProxyFromEnvironment,
 			DialContext: (&net.Dialer{
 				Timeout:   5 * time.Second,
@@ -52,7 +53,7 @@ func InitHTTPClients() {
 			IdleConnTimeout:     90 * time.Second,
 			TLSHandshakeTimeout: 5 * time.Second,
 			DisableCompression:  false,
-		},
+		}},
 	}
 }
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { Loader2 } from 'lucide-vue-next'
 import {
   fetchImageInfo,
@@ -7,7 +7,7 @@ import {
   prepareSingleDownload,
   triggerDownload,
 } from '@/api'
-import { errorMessage } from '@/lib/utils'
+import { errorMessage, formatSize } from '@/lib/utils'
 import Button from '@/components/ui/Button.vue'
 import Input from '@/components/ui/Input.vue'
 import PageHero from '@/components/PageHero.vue'
@@ -20,6 +20,26 @@ const singleCompressed = ref(true)
 const singleStatus = ref('')
 const singleError = ref('')
 const singleLoading = ref(false)
+const previewLoading = ref(false)
+const preview = ref<NonNullable<Awaited<ReturnType<typeof fetchImageInfo>>['data']>['preview']>()
+watch([singleImage, singlePlatform], () => { preview.value = undefined })
+
+async function onPreview() {
+  const image = singleImage.value.trim()
+  const platform = singlePlatform.value.trim()
+  if (!image) { singleError.value = '请输入镜像名称'; return }
+  singleError.value = ''
+  singleStatus.value = ''
+  previewLoading.value = true
+  try {
+    const result = await fetchImageInfo(image, platform)
+    if (singleImage.value.trim() === image && singlePlatform.value.trim() === platform) preview.value = result.data?.preview
+  } catch (err) {
+    singleError.value = errorMessage(err, '无法获取镜像预览')
+  } finally {
+    previewLoading.value = false
+  }
+}
 
 const batchText = ref('')
 const batchPlatform = ref('linux/amd64')
@@ -57,7 +77,7 @@ async function onSingleSubmit() {
     const platformText = singlePlatform.value.trim()
       ? ` (${singlePlatform.value.trim()})`
       : ''
-    singleStatus.value = `开始下载 ${image}${platformText}`
+    singleStatus.value = `已交给浏览器下载 ${image}${platformText}，请在下载列表中查看进度和结果`
   } catch (e) {
     singleStatus.value = ''
     singleError.value = errorMessage(e, '下载失败')
@@ -90,7 +110,7 @@ async function onBatchSubmit() {
     })
     if (!data.download_url) throw new Error('下载地址生成失败')
     triggerDownload(data.download_url)
-    batchStatus.value = `开始下载 ${images.length} 个镜像`
+    batchStatus.value = `已交给浏览器下载 ${images.length} 个镜像，请在下载列表中查看进度和结果`
   } catch (e) {
     batchStatus.value = ''
     batchError.value = errorMessage(e, '下载失败')
@@ -136,7 +156,15 @@ async function onBatchSubmit() {
         <label for="single-compressed">压缩层</label>
         <Switch id="single-compressed" v-model:checked="singleCompressed" />
       </div>
-      <Button class="w-full" :disabled="singleLoading" @click="onSingleSubmit">
+      <div v-if="preview" class="space-y-1 text-sm text-muted-foreground" role="status">
+        <p>实际平台：{{ preview.platform || '未知' }} · 压缩层总大小：{{ formatSize(preview.compressed_layer_bytes) || '0 B' }}</p>
+        <p class="break-all">镜像 Manifest：<code>{{ preview.manifest_digest }}</code></p>
+        <p>大小不含打包开销，未压缩下载可能更大；Manifest 摘要不是 tar 校验值。</p>
+      </div>
+      <Button class="w-full" variant="outline" :disabled="previewLoading || singleLoading" @click="onPreview">
+        {{ previewLoading ? '读取中…' : '预览平台和大小' }}
+      </Button>
+      <Button class="w-full" :disabled="singleLoading || previewLoading" @click="onSingleSubmit">
         <Loader2 v-if="singleLoading" class="size-4 animate-spin" />
         {{ singleLoading ? '准备中...' : '立即下载' }}
       </Button>

@@ -8,6 +8,10 @@ fileSize = 2147483648
 # HTTP/2 多路复用
 enableH2C = false
 enableFrontend = true
+# 公开状态页；只展示粗粒度运行和上游可用状态
+enableStatus = false
+# Prometheus 文本指标，和 /debug/vars 一样只允许回环访问
+enablePrometheus = false
 # 只有这些 CIDR 的反向代理可提供 X-Forwarded-For / X-Real-IP。
 # 请显式添加反代的精确 CIDR；不要信任整个私有网络。
 trustedProxies = ["127.0.0.0/8", "::1/128"]
@@ -60,6 +64,10 @@ enableGistAPI = false
 [download]
 # 批量下载离线镜像数量限制
 maxImages = 10
+# 全局同时进行的文件传输上限，0 为不限制
+maxConcurrent = 0
+# 单次读写等待上限，不限制整个下载时长；0s 关闭
+idleTimeout = "2m"
 
 # Registry映射配置，支持多种镜像仓库上游
 [registries]
@@ -97,3 +105,15 @@ enabled = true
 enabled = true
 # 默认缓存时间(分钟)
 defaultTTL = "20m"
+# 内存缓存条目数与数据字节数上限
+maxEntries = 2048
+maxBytes = 33554432
+
+# 单实例专用缓存目录，容器启用时另挂可写卷
+[artifactCache]
+dir = ""
+dockerBlobs = false
+githubReleases = false
+maxBytes = 2147483648
+maxObjectBytes = 268435456
+ttl = "24h"

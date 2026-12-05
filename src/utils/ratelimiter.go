@@ -246,7 +246,7 @@ func (i *IPRateLimiter) GetLimiter(ip string) (*rate.Limiter, bool) {
 func RateLimitMiddleware(limiter *IPRateLimiter) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		path := c.Request.URL.Path
-		if path == "/" || path == "/images" || path == "/search" ||
+		if path == "/" || path == "/images" || path == "/search" || path == "/releases" || path == "/status" ||
 			path == "/ready" ||
 			path == "/favicon.ico" ||
 			path == "/hubproxy-logo.svg" ||

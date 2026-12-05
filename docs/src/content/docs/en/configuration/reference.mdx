@@ -93,6 +93,17 @@ Manifest cache TTL rules:
 
 Anonymous `GET /token` responses are cached by upstream expiry. Requests carrying client credentials bypass the cache and those credentials are never forwarded upstream.
 
+## Transfer limits, disk cache and monitoring
+
+- `[download].maxConcurrent` defaults to `0` (unlimited). When enabled, excess transfers receive `503` and `Retry-After`.
+- `[download].idleTimeout` defaults to `"2m"`; set `"0s"` to disable. It limits how long a read or write can stall, not the total transfer time.
+- `[tokenCache].maxEntries` and `maxBytes` bound cached tokens, manifests and release lists to `2048` entries and `33554432` data bytes by default.
+- `[server].enableStatus` enables `/status` and `/api/status` with passive upstream observations. `[server].enablePrometheus` enables `/metrics`. Both switches default to `false`. Metrics endpoints accept direct loopback connections only; do not expose them through a reverse proxy.
+
+`[artifactCache]` is disabled by default. Set `dockerBlobs` or `githubReleases` to `true` and supply a dedicated writable `dir` to enable it. Mount a separate writable volume for UID `10001` when using a read-only container. Do not share the directory across instances. Defaults: `maxBytes = 2147483648`, `maxObjectBytes = 268435456`, `ttl = "24h"`.
+
+Docker Blob Range requests are supported on cache hits. An upstream HEAD still checks anonymous access before reading cached content. GitHub Release caching confirms the strong ETag and length of the final asset before reusing the body; credentialed requests, Gists and partial responses are not cached. Neither cache provides offline fallback.
+
 ## HTTP Endpoints
 
 | Path | Description |
@@ -100,12 +111,15 @@ Anonymous `GET /token` responses are cached by upstream expiry. Requests carryin
 | `GET /ready` | Health check — returns `ready`, `version`, `uptime_sec`, etc. (excluded from the IP rate limit) |
 | `GET /api/search?q=...` | Docker Hub image search |
 | `GET /api/tags/:namespace/:name` | Image tag list |
-| `GET /api/image/info?image=...` | Image metadata |
+| `GET /api/image/info?image=...` | Image metadata. Add `preview=1` and `platform` to obtain selected platform, compressed layer size and manifest digest. |
+| `GET /api/releases/:owner/:repo?page=1` | Public GitHub releases and downloadable assets |
+| `GET /api/status` | Optional public status |
+| `GET /debug/vars`, `GET /metrics` | Loopback-only metrics; `/metrics` is opt-in |
 | `GET /api/image/download?mode=prepare` | Request single-image offline token |
 | `GET /api/image/download?token=...` | Download single-image tar |
 | `POST /api/image/batch?mode=prepare` | Request batch offline token |
 | `GET /api/image/batch?token=...` | Download batch tar |
-| `GET or HEAD /v2/*` | Anonymous Docker Registry API v2 pull proxy (`Range`, pushes, and private image auth are not supported) |
+| `GET or HEAD /v2/*` | Anonymous Docker Registry API v2 pull proxy (Blob `Range` on warm cache only; no pushes or private image auth) |
 | `GET /token` | Anonymous Docker upstream token proxy |
 | `GET/POST /https://api.github.com/gists` | Gist sync proxy; requires `enableGistAPI = true` and GitHub `Authorization` |
 | `GET/PATCH /https://api.github.com/gists/{id}` | Gist sync proxy; requires `enableGistAPI = true` and GitHub `Authorization` |

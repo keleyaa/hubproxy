@@ -39,28 +39,42 @@ var Version = "dev"
 const shutdownTimeout = 25 * time.Second
 
 var (
-	inFlightRequests = expvar.NewInt("http_in_flight")
-	responsesByClass = expvar.NewMap("http_responses")
+	inFlightRequests       = expvar.NewInt("http_in_flight")
+	responsesByClass       = expvar.NewMap("http_responses")
+	responseBytes          = expvar.NewInt("http_response_bytes")
+	responseDurationMillis = expvar.NewInt("http_response_duration_ms")
+	canceledRequests       = expvar.NewInt("http_canceled_requests")
 )
 
 func metricsMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
+		started := time.Now()
 		inFlightRequests.Add(1)
 		defer inFlightRequests.Add(-1)
 		c.Next()
 		responsesByClass.Add(fmt.Sprintf("%dxx", c.Writer.Status()/100), 1)
+		responseBytes.Add(int64(max(c.Writer.Size(), 0)))
+		responseDurationMillis.Add(time.Since(started).Milliseconds())
+		if c.Request.Context().Err() != nil {
+			canceledRequests.Add(1)
+		}
 	}
 }
 
-func initMetricsRoute(router *gin.Engine) {
-	router.GET("/debug/vars", func(c *gin.Context) {
-		// RemoteIP 取直连地址而非 X-Forwarded-For,外部无法伪造;仅允许容器内/本机访问
-		if ip := net.ParseIP(c.RemoteIP()); ip == nil || !ip.IsLoopback() {
-			c.Status(http.StatusNotFound)
-			return
-		}
-		expvar.Handler().ServeHTTP(c.Writer, c.Request)
-	})
+func initMetricsRoute(router *gin.Engine, prometheus bool) {
+	router.GET("/debug/vars", loopbackMetricsOnly, gin.WrapH(expvar.Handler()))
+	if prometheus {
+		router.GET("/metrics", loopbackMetricsOnly, prometheusMetrics)
+	} else {
+		router.GET("/metrics", func(c *gin.Context) { c.Status(http.StatusNotFound) })
+	}
+}
+
+func loopbackMetricsOnly(c *gin.Context) {
+	// 使用 TCP 对端地址，不接受转发头决定管理接口权限。
+	if ip := net.ParseIP(c.RemoteIP()); ip == nil || !ip.IsLoopback() {
+		c.AbortWithStatus(http.StatusNotFound)
+	}
 }
 
 var sensitiveGistLogPathPatterns = []*regexp.Regexp{
@@ -147,6 +161,7 @@ func registerFrontendRoutes(router *gin.Engine, enabled bool) {
 		registerFrontendRoute(router, "/", notFound)
 		registerFrontendRoute(router, "/images", notFound)
 		registerFrontendRoute(router, "/search", notFound)
+		registerFrontendRoute(router, "/releases", notFound)
 		registerFrontendRoute(router, "/assets/*filepath", notFound)
 		registerFrontendRoute(router, "/favicon.ico", notFound)
 		registerFrontendRoute(router, "/hubproxy-logo.svg", notFound)
@@ -158,6 +173,7 @@ func registerFrontendRoutes(router *gin.Engine, enabled bool) {
 	registerFrontendRoute(router, "/", serveSPA)
 	registerFrontendRoute(router, "/images", serveSPA)
 	registerFrontendRoute(router, "/search", serveSPA)
+	registerFrontendRoute(router, "/releases", serveSPA)
 	registerFrontendRoute(router, "/favicon.ico", func(c *gin.Context) {
 		serveEmbedFile(c, "dist/favicon.ico")
 	})
@@ -197,12 +213,16 @@ func buildRouter(cfg *config.AppConfig) *gin.Engine {
 
 	router.Use(metricsMiddleware())
 	router.Use(utils.RateLimitMiddleware(globalLimiter))
+	idle, _ := time.ParseDuration(cfg.Download.IdleTimeout)
+	router.Use(downloadLimitMiddleware(cfg.Download.MaxConcurrent, idle))
 
-	initHealthRoutes(router)
-	initMetricsRoute(router)
+	initHealthRoutes(router, cfg.Server.EnableFrontend && cfg.Server.EnableStatus)
+	initMetricsRoute(router, cfg.Server.EnablePrometheus)
 	handlers.InitImageTarRoutes(router)
 	registerFrontendRoutes(router, cfg.Server.EnableFrontend)
 	handlers.RegisterSearchRoute(router)
+	handlers.RegisterReleaseRoute(router)
+	registerStatusRoutes(router, cfg.Server.EnableStatus, cfg.Server.EnableFrontend)
 
 	router.Any("/token", handlers.ProxyDockerAuthGin)
 	router.Any("/v2/*path", handlers.ProxyDockerRegistryGin)
@@ -224,6 +244,11 @@ func main() {
 	handlers.InitDebouncer()
 
 	cfg := config.GetConfig()
+	cacheCtx, stopCache := context.WithCancel(context.Background())
+	defer stopCache()
+	if err := handlers.InitArtifactCache(cacheCtx, cfg.ArtifactCache); err != nil {
+		log.Printf("磁盘缓存不可用，继续使用无状态代理: %v", err)
+	}
 	router := buildRouter(cfg)
 
 	fmt.Printf("HubProxy 启动成功\n")
@@ -235,11 +260,12 @@ func main() {
 	fmt.Printf("版本号: %s\n", Version)
 	fmt.Printf("项目地址: https://github.com/keleyaa/hubproxy\n")
 
-	// 不设 WriteTimeout:它限制整个响应时长,会切断慢速客户端的大文件下载;慢连接靠 ReadTimeout 与限流约束
+	// 不设全程 WriteTimeout；下载仅限制单次读写等待。
 	server := &http.Server{
-		Addr:        fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port),
-		ReadTimeout: 60 * time.Second,
-		IdleTimeout: 120 * time.Second,
+		Addr:              fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port),
+		ReadTimeout:       60 * time.Second,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	if cfg.Server.EnableH2C {
@@ -294,7 +320,7 @@ func getUptimeInfo() (time.Duration, float64, string) {
 	return uptime, uptime.Seconds(), formatDuration(uptime)
 }
 
-func initHealthRoutes(router *gin.Engine) {
+func initHealthRoutes(router *gin.Engine, statusEnabled bool) {
 	router.GET("/ready", func(c *gin.Context) {
 		_, uptimeSec, uptimeHuman := getUptimeInfo()
 		c.JSON(http.StatusOK, gin.H{
@@ -304,6 +330,7 @@ func initHealthRoutes(router *gin.Engine) {
 			"start_time_unix": serviceStartTime.Unix(),
 			"uptime_sec":      uptimeSec,
 			"uptime_human":    uptimeHuman,
+			"status_enabled":  statusEnabled,
 		})
 	})
 }

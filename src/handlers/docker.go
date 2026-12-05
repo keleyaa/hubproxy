@@ -1,15 +1,18 @@
 package handlers
 
 import (
+	"errors"
 	"fmt"
 	"github.com/gin-gonic/gin"
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
+	registryTransport "github.com/google/go-containerregistry/pkg/v1/remote/transport"
 	"hubproxy/config"
 	"hubproxy/utils"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -141,7 +144,7 @@ func handleRegistryRequest(c *gin.Context, path string) {
 	case "manifests":
 		handleManifestRequest(c, imageRef, reference)
 	case "blobs":
-		handleBlobRequest(c, imageRef, reference)
+		handleRegistryBlob(c, imageRef, reference, slices.Clone(dockerProxy.options))
 	case "tags":
 		handleTagsRequest(c, imageRef)
 	default:
@@ -202,7 +205,7 @@ func handleManifestRequest(c *gin.Context, imageRef, reference string) {
 	}
 
 	if c.Request.Method == http.MethodHead {
-		desc, err := remote.Head(ref, dockerProxy.options...)
+		desc, err := remote.Head(ref, append(slices.Clone(dockerProxy.options), remote.WithContext(c.Request.Context()))...)
 		if err != nil {
 			fmt.Printf("HEAD请求失败: %v\n", err)
 			c.String(http.StatusNotFound, "Manifest not found")
@@ -214,7 +217,7 @@ func handleManifestRequest(c *gin.Context, imageRef, reference string) {
 		c.Header("Content-Length", fmt.Sprintf("%d", desc.Size))
 		c.Status(http.StatusOK)
 	} else {
-		desc, err := remote.Get(ref, dockerProxy.options...)
+		desc, err := remote.Get(ref, append(slices.Clone(dockerProxy.options), remote.WithContext(c.Request.Context()))...)
 		if err != nil {
 			fmt.Printf("GET请求失败: %v\n", err)
 			c.String(http.StatusNotFound, "Manifest not found")
@@ -241,9 +244,19 @@ func handleManifestRequest(c *gin.Context, imageRef, reference string) {
 	}
 }
 
-// handleBlobRequest 处理blob请求
-func handleBlobRequest(c *gin.Context, imageRef, digest string) {
-	if rejectUnsupportedBlobRange(c) {
+func handleRegistryBlob(c *gin.Context, imageRef, digest string, options []remote.Option) {
+	cache := dockerBlobCache
+	key := "blob:" + imageRef + "@" + digest
+	if !anonymousCacheRequest(c.Request) || !strings.HasPrefix(digest, "sha256:") {
+		cache = nil
+	}
+	var hit *utils.Artifact
+	if cache != nil {
+		hit = cache.Get(key, 0)
+	}
+	if hit != nil {
+		defer hit.Close()
+	} else if rejectUnsupportedBlobRange(c) {
 		return
 	}
 
@@ -254,17 +267,24 @@ func handleBlobRequest(c *gin.Context, imageRef, digest string) {
 		return
 	}
 
-	layer, err := remote.Layer(digestRef, dockerProxy.options...)
+	layer, err := remote.Layer(digestRef, append(options, remote.WithContext(c.Request.Context()))...)
 	if err != nil {
-		fmt.Printf("获取layer失败: %v\n", err)
-		c.String(http.StatusNotFound, "Layer not found")
+		writeBlobUpstreamError(c, err)
 		return
 	}
 
 	size, err := layer.Size()
 	if err != nil {
-		fmt.Printf("获取layer大小失败: %v\n", err)
-		c.String(http.StatusInternalServerError, "Failed to get layer size")
+		writeBlobUpstreamError(c, err)
+		return
+	}
+	if hit != nil {
+		// 每次校验匿名访问仍被允许；仅从缓存中复用通过摘要校验的正文。
+		if size >= 0 && size != hit.Size() {
+			c.String(http.StatusBadGateway, "unexpected blob length")
+			return
+		}
+		serveArtifact(c, hit)
 		return
 	}
 
@@ -279,16 +299,47 @@ func handleBlobRequest(c *gin.Context, imageRef, digest string) {
 
 	reader, err := layer.Compressed()
 	if err != nil {
-		fmt.Printf("获取layer内容失败: %v\n", err)
-		c.String(http.StatusInternalServerError, "Failed to get layer content")
+		c.Writer.Header().Del("Content-Length")
+		writeBlobUpstreamError(c, err)
 		return
 	}
 	defer reader.Close()
 
 	c.Status(http.StatusOK)
-	if _, err := io.Copy(c.Writer, reader); err != nil {
+	var source io.Reader = reader
+	finish := func(bool) {}
+	if cache != nil {
+		header := http.Header{}
+		header.Set("Content-Type", "application/octet-stream")
+		header.Set("Docker-Content-Digest", digest)
+		header.Set("ETag", strconv.Quote(digest))
+		source, finish = cache.Fill(reader, key, utils.ArtifactMetadata{Header: header, Size: size}, digest)
+	}
+	success := false
+	defer func() { finish(success) }()
+	n, err := io.Copy(c.Writer, source)
+	success = err == nil && n == size && c.Request.Context().Err() == nil
+	if err != nil && c.Request.Context().Err() == nil {
 		fmt.Printf("复制layer内容失败: %v\n", err)
 	}
+}
+
+func writeBlobUpstreamError(c *gin.Context, err error) {
+	if c.Request.Context().Err() != nil {
+		return
+	}
+	var upstream *registryTransport.Error
+	if errors.As(err, &upstream) {
+		switch upstream.StatusCode {
+		case http.StatusNotFound:
+			c.String(http.StatusNotFound, "Layer not found")
+			return
+		case http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests:
+			c.String(upstream.StatusCode, "Upstream registry refused the blob request")
+			return
+		}
+	}
+	c.String(http.StatusBadGateway, "Failed to get upstream blob")
 }
 
 // handleTagsRequest 处理tags列表请求
@@ -300,7 +351,7 @@ func handleTagsRequest(c *gin.Context, imageRef string) {
 		return
 	}
 
-	tags, err := remote.List(repo, dockerProxy.options...)
+	tags, err := remote.List(repo, append(slices.Clone(dockerProxy.options), remote.WithContext(c.Request.Context()))...)
 	if err != nil {
 		fmt.Printf("获取tags失败: %v\n", err)
 		c.String(http.StatusNotFound, "Tags not found")
@@ -582,7 +633,7 @@ func handleMultiRegistryRequest(c *gin.Context, registryDomain, remainingPath st
 	case "manifests":
 		handleUpstreamManifestRequest(c, upstreamImageRef, reference, mapping)
 	case "blobs":
-		handleUpstreamBlobRequest(c, upstreamImageRef, reference, mapping)
+		handleRegistryBlob(c, upstreamImageRef, reference, createUpstreamOptions(mapping))
 	case "tags":
 		handleUpstreamTagsRequest(c, upstreamImageRef, mapping)
 	default:
@@ -616,7 +667,7 @@ func handleUpstreamManifestRequest(c *gin.Context, imageRef, reference string, m
 		return
 	}
 
-	options := createUpstreamOptions(mapping)
+	options := append(createUpstreamOptions(mapping), remote.WithContext(c.Request.Context()))
 
 	if c.Request.Method == http.MethodHead {
 		desc, err := remote.Head(ref, options...)
@@ -658,57 +709,6 @@ func handleUpstreamManifestRequest(c *gin.Context, imageRef, reference string, m
 	}
 }
 
-// handleUpstreamBlobRequest 处理上游Registry的blob请求
-func handleUpstreamBlobRequest(c *gin.Context, imageRef, digest string, mapping config.RegistryMapping) {
-	if rejectUnsupportedBlobRange(c) {
-		return
-	}
-
-	digestRef, err := name.NewDigest(fmt.Sprintf("%s@%s", imageRef, digest))
-	if err != nil {
-		fmt.Printf("解析digest引用失败: %v\n", err)
-		c.String(http.StatusBadRequest, "Invalid digest reference")
-		return
-	}
-
-	options := createUpstreamOptions(mapping)
-	layer, err := remote.Layer(digestRef, options...)
-	if err != nil {
-		fmt.Printf("获取layer失败: %v\n", err)
-		c.String(http.StatusNotFound, "Layer not found")
-		return
-	}
-
-	size, err := layer.Size()
-	if err != nil {
-		fmt.Printf("获取layer大小失败: %v\n", err)
-		c.String(http.StatusInternalServerError, "Failed to get layer size")
-		return
-	}
-
-	c.Header("Content-Type", "application/octet-stream")
-	c.Header("Content-Length", fmt.Sprintf("%d", size))
-	c.Header("Docker-Content-Digest", digest)
-	c.Header("Accept-Ranges", "none")
-	if c.Request.Method == http.MethodHead {
-		c.Status(http.StatusOK)
-		return
-	}
-
-	reader, err := layer.Compressed()
-	if err != nil {
-		fmt.Printf("获取layer内容失败: %v\n", err)
-		c.String(http.StatusInternalServerError, "Failed to get layer content")
-		return
-	}
-	defer reader.Close()
-
-	c.Status(http.StatusOK)
-	if _, err := io.Copy(c.Writer, reader); err != nil {
-		fmt.Printf("复制layer内容失败: %v\n", err)
-	}
-}
-
 // handleUpstreamTagsRequest 处理上游Registry的tags请求
 func handleUpstreamTagsRequest(c *gin.Context, imageRef string, mapping config.RegistryMapping) {
 	repo, err := name.NewRepository(imageRef)
@@ -718,7 +718,7 @@ func handleUpstreamTagsRequest(c *gin.Context, imageRef string, mapping config.R
 		return
 	}
 
-	options := createUpstreamOptions(mapping)
+	options := append(createUpstreamOptions(mapping), remote.WithContext(c.Request.Context()))
 	tags, err := remote.List(repo, options...)
 	if err != nil {
 		fmt.Printf("获取tags失败: %v\n", err)
