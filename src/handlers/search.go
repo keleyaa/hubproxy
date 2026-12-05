@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -191,135 +192,85 @@ func normalizeRepository(repo *Repository) {
 	}
 }
 
-// searchDockerHub 搜索镜像
+var dockerHubRepositoryPart = regexp.MustCompile(`^[a-z0-9]+(?:[._-]+[a-z0-9]+)*$`)
+
+// searchDockerHub 对 namespace/repo 精确查询；普通关键词仍使用搜索接口。
 func searchDockerHub(ctx context.Context, query string, page, pageSize int) (*SearchResult, error) {
-	return searchDockerHubWithDepth(ctx, query, page, pageSize, 0)
+	return searchDockerHubWithClient(ctx, utils.GetSearchHTTPClient(), query, page, pageSize)
 }
 
-func searchDockerHubWithDepth(ctx context.Context, query string, page, pageSize int, depth int) (*SearchResult, error) {
-	if depth > 1 {
-		return nil, fmt.Errorf("搜索请求过于复杂，请尝试更具体的关键词")
-	}
+func searchDockerHubWithClient(ctx context.Context, client *http.Client, query string, page, pageSize int) (*SearchResult, error) {
 	cacheKey := fmt.Sprintf("search:%s:%d:%d", query, page, pageSize)
-
 	if cached, ok := searchCache.Get(cacheKey); ok {
 		return cached.(*SearchResult), nil
 	}
 
-	isUserRepo := strings.Contains(query, "/")
-	var namespace, repoName string
-
-	if isUserRepo {
-		parts := strings.Split(query, "/")
-		if len(parts) == 2 {
-			namespace = parts[0]
-			repoName = parts[1]
-		}
-	}
-
-	baseURL := "https://registry.hub.docker.com/v2"
+	const baseURL = "https://registry.hub.docker.com/v2"
+	namespace, repoName, exact := strings.Cut(strings.ToLower(query), "/")
 	var fullURL string
-	var params url.Values
-
-	if isUserRepo && namespace != "" {
-		fullURL = fmt.Sprintf("%s/repositories/%s/", baseURL, namespace)
-		params = url.Values{
-			"page":      {fmt.Sprintf("%d", page)},
-			"page_size": {fmt.Sprintf("%d", pageSize)},
+	if exact {
+		if !dockerHubRepositoryPart.MatchString(namespace) || !dockerHubRepositoryPart.MatchString(repoName) {
+			return nil, fmt.Errorf("请输入有效的 Docker Hub 仓库名（namespace/repo）")
 		}
+		fullURL = baseURL + "/repositories/" + namespace + "/" + repoName + "/"
 	} else {
-		fullURL = baseURL + "/search/repositories/"
-		params = url.Values{
+		params := url.Values{
 			"query":     {query},
-			"page":      {fmt.Sprintf("%d", page)},
-			"page_size": {fmt.Sprintf("%d", pageSize)},
+			"page":      {strconv.Itoa(page)},
+			"page_size": {strconv.Itoa(pageSize)},
 		}
+		fullURL = baseURL + "/search/repositories/?" + params.Encode()
 	}
-
-	fullURL = fullURL + "?" + params.Encode()
 
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, fullURL, nil)
 	if err != nil {
-		return nil, fmt.Errorf("创建Docker Hub请求失败: %v", err)
+		return nil, fmt.Errorf("创建 Docker Hub 请求失败: %w", err)
 	}
-	resp, err := utils.GetSearchHTTPClient().Do(request)
+	resp, err := client.Do(request)
 	if err != nil {
-		return nil, fmt.Errorf("请求Docker Hub API失败: %v", err)
+		return nil, fmt.Errorf("请求 Docker Hub API 失败: %w", err)
 	}
 	defer safeCloseResponseBody(resp.Body, "搜索响应体")
 
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("读取响应失败: %v", err)
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound:
+		return &SearchResult{Results: []Repository{}}, nil
+	case http.StatusTooManyRequests:
+		return nil, fmt.Errorf("请求过于频繁，请稍后重试")
+	case http.StatusBadGateway, http.StatusServiceUnavailable:
+		return nil, fmt.Errorf("Docker Hub 服务暂时不可用，请稍后重试")
+	default:
+		return nil, fmt.Errorf("Docker Hub 请求失败: 状态码=%d", resp.StatusCode)
 	}
 
-	if resp.StatusCode != http.StatusOK {
-		switch resp.StatusCode {
-		case http.StatusTooManyRequests:
-			return nil, fmt.Errorf("请求过于频繁，请稍后重试")
-		case http.StatusNotFound:
-			if isUserRepo && namespace != "" {
-				return searchDockerHubWithDepth(ctx, repoName, page, pageSize, depth+1)
-			}
-			return nil, fmt.Errorf("未找到相关镜像")
-		case http.StatusBadGateway, http.StatusServiceUnavailable:
-			return nil, fmt.Errorf("docker hub 服务暂时不可用，请稍后重试")
-		default:
-			return nil, fmt.Errorf("请求失败: 状态码=%d, 响应=%s", resp.StatusCode, string(body))
+	result := &SearchResult{}
+	decoder := json.NewDecoder(resp.Body)
+	if exact {
+		var detail struct {
+			Repository
+			Summary string `json:"description"`
 		}
-	}
-
-	var result *SearchResult
-	if isUserRepo && namespace != "" {
-		var userRepos struct {
-			Count    int          `json:"count"`
-			Next     string       `json:"next"`
-			Previous string       `json:"previous"`
-			Results  []Repository `json:"results"`
+		if err := decoder.Decode(&detail); err != nil {
+			return nil, fmt.Errorf("解析仓库信息失败: %w", err)
 		}
-		if err := json.Unmarshal(body, &userRepos); err != nil {
-			return nil, fmt.Errorf("解析响应失败: %v", err)
+		repo := detail.Repository
+		repo.Name, repo.Namespace, repo.IsOfficial = repoName, namespace, namespace == "library"
+		if repo.Description == "" {
+			repo.Description = detail.Summary
 		}
-
-		result = &SearchResult{
-			Count:    userRepos.Count,
-			Next:     userRepos.Next,
-			Previous: userRepos.Previous,
-			Results:  make([]Repository, 0),
+		normalizeRepository(&repo)
+		result.Count = 1
+		result.Results = []Repository{}
+		if page == 1 {
+			result.Results = append(result.Results, repo)
 		}
-
-		for _, repo := range userRepos.Results {
-			if repoName == "" || strings.Contains(strings.ToLower(repo.Name), strings.ToLower(repoName)) {
-				repo.Namespace = namespace
-				normalizeRepository(&repo)
-				result.Results = append(result.Results, repo)
-			}
-		}
-
-		if len(result.Results) == 0 {
-			return searchDockerHubWithDepth(ctx, repoName, page, pageSize, depth+1)
-		}
-
-		result.Count = len(result.Results)
 	} else {
-		result = &SearchResult{}
-		if err := json.Unmarshal(body, &result); err != nil {
-			return nil, fmt.Errorf("解析响应失败: %v", err)
+		if err := decoder.Decode(result); err != nil {
+			return nil, fmt.Errorf("解析搜索响应失败: %w", err)
 		}
-
 		for i := range result.Results {
 			normalizeRepository(&result.Results[i])
-		}
-
-		if isUserRepo && namespace != "" {
-			filteredResults := make([]Repository, 0)
-			for _, repo := range result.Results {
-				if strings.EqualFold(repo.Namespace, namespace) {
-					filteredResults = append(filteredResults, repo)
-				}
-			}
-			result.Results = filteredResults
-			result.Count = len(filteredResults)
 		}
 	}
 

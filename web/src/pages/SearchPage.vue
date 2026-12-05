@@ -1,5 +1,5 @@
 ﻿<script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { ChevronLeft, ChevronRight, Copy, Download, Loader2, Search, Star } from 'lucide-vue-next'
 import {
@@ -25,6 +25,8 @@ const route = useRoute()
 const router = useRouter()
 
 const query = ref('')
+const resultPanel = ref<HTMLDivElement>()
+const tagHeading = ref<HTMLHeadingElement>()
 const searching = ref(false)
 const searchError = ref('')
 const results = ref<RepoView[]>([])
@@ -35,6 +37,7 @@ const pageSize = 25
 const selected = ref<RepoView | null>(null)
 const tagsLoading = ref(false)
 const tagsError = ref('')
+const failedTagsPage = ref<number | null>(null)
 const tags = ref<TagInfo[]>([])
 const tagFilter = ref('')
 const tagsPage = ref(1)
@@ -114,31 +117,13 @@ async function runSearch(q: string, page = 1) {
   backToResults()
 
   try {
-    let searchQuery = trimmed
-    let targetRepo = ''
-    if (trimmed.includes('/')) {
-      const [ns] = trimmed.split('/')
-      searchQuery = ns
-      targetRepo = trimmed.toLowerCase()
-    }
-
-    const data = await searchImages(searchQuery, page, pageSize)
+    const data = await searchImages(trimmed, page, pageSize)
     if (request !== searchRequest) return
     const views = (data.results || [])
       .map(toRepoView)
       .filter((v): v is RepoView => v !== null)
 
     views.sort((a, b) => {
-      if (targetRepo) {
-        const aMatch =
-          a.displayName.toLowerCase() === targetRepo ||
-          a.fullRepoName.toLowerCase() === targetRepo
-        const bMatch =
-          b.displayName.toLowerCase() === targetRepo ||
-          b.fullRepoName.toLowerCase() === targetRepo
-        if (aMatch && !bMatch) return -1
-        if (!aMatch && bMatch) return 1
-      }
       if (!!a.raw.is_official !== !!b.raw.is_official) {
         return a.raw.is_official ? -1 : 1
       }
@@ -158,7 +143,7 @@ async function runSearch(q: string, page = 1) {
 
 async function onSearch() {
   const q = query.value.trim()
-  if (!q || q === route.query.q) {
+  if (!q || (q === route.query.q && route.query.page === undefined)) {
     await runSearch(q, 1)
     return
   }
@@ -167,28 +152,35 @@ async function onSearch() {
 
 async function loadResultsPage(page: number) {
   if (page < 1 || page > totalPages.value || searching.value) return
-  await runSearch(query.value, page)
+  const q = route.query.q
+  if (typeof q !== 'string' || !q) return
+  await router.replace({ path: '/search', query: { q, page: page === 1 ? undefined : String(page) } })
   window.scrollTo(0, 0)
 }
 
 async function loadTagPage(repo: RepoView, page: number) {
+  const opening = selected.value === null
   const request = ++tagRequest
   selected.value = repo
   copyHint.value = ''
   tagsLoading.value = true
   tagsError.value = ''
-  tagsPage.value = page
-  if (page === 1) tagFilter.value = ''
+  failedTagsPage.value = null
+  if (opening) void nextTick(() => {
+    if (selected.value === repo) tagHeading.value?.focus()
+  })
 
   try {
     const data = await fetchTags(repo.namespace, repo.name, page, 100)
     if (request !== tagRequest) return
     tags.value = data.tags || []
+    tagsPage.value = page
+    tagFilter.value = ''
     tagsHasMore.value = !!data.has_more
     if (tags.value.length === 0) tagsError.value = '该镜像暂无可用标签'
   } catch (e) {
     if (request !== tagRequest) return
-    tags.value = []
+    failedTagsPage.value = page
     tagsError.value = errorMessage(e, '加载标签失败')
   } finally {
     if (request === tagRequest) tagsLoading.value = false
@@ -202,7 +194,21 @@ function backToResults() {
   selected.value = null
   tags.value = []
   tagsError.value = ''
+  failedTagsPage.value = null
+  tagsPage.value = 1
+  tagsHasMore.value = false
   tagFilter.value = ''
+}
+
+function returnToSelectedResult() {
+  const repo = selected.value?.fullRepoName
+  backToResults()
+  void nextTick(() => {
+    const buttons = resultPanel.value?.querySelectorAll<HTMLButtonElement>('button[data-repo]') ?? []
+    const target = Array.from(buttons).find(button => button.dataset.repo === repo)
+      ?? resultPanel.value?.querySelector<HTMLInputElement>('#image-search')
+    target?.focus()
+  })
 }
 
 function defaultDownloadPlatform(available: string[]) {
@@ -210,22 +216,25 @@ function defaultDownloadPlatform(available: string[]) {
 }
 
 async function copyPull(tagName?: string) {
-  if (!selected.value) return
+  const repo = selected.value
+  if (!repo) return
   const image = tagName
-    ? `${host.value}/${selected.value.fullRepoName}:${tagName}`
-    : `${host.value}/${selected.value.fullRepoName}`
+    ? `${host.value}/${repo.fullRepoName}:${tagName}`
+    : `${host.value}/${repo.fullRepoName}`
   const refName = `docker pull ${image}`
   const ok = await copyText(refName)
+  if (selected.value !== repo) return
   copyHint.value = ok ? `已复制：${refName}` : `复制失败，请手动复制：${refName}`
 }
 
 watch(
-  () => route.query.q,
-  (q) => {
+  () => [route.query.q, route.query.page] as const,
+  ([q, rawPage], previous) => {
     const next = typeof q === 'string' ? q : ''
-    query.value = next
+    if (!previous || q !== previous[0]) query.value = next
     if (next) {
-      void runSearch(next, 1)
+      const page = typeof rawPage === 'string' ? Number(rawPage) : 1
+      void runSearch(next, Number.isSafeInteger(page) && page > 0 ? page : 1)
     } else {
       searchRequest++
       searching.value = false
@@ -247,7 +256,7 @@ watch(
       subtitle="输入镜像名，挑选标签和架构，再复制拉取命令或下载离线包。"
     />
 
-    <div v-if="!selected" key="search" class="surface-panel query-panel">
+    <div v-if="!selected" key="search" ref="resultPanel" class="surface-panel query-panel">
       <form class="query-form" @submit.prevent="onSearch">
         <label for="image-search" class="field-label">镜像名称或关键词</label>
         <div class="control-row">
@@ -292,6 +301,7 @@ watch(
             :key="`${item.namespace}/${item.name}`"
             type="button"
             class="search-result-row"
+            :data-repo="item.fullRepoName"
             @click="loadTagPage(item, 1)"
           >
             <div class="search-result-row__header">
@@ -345,14 +355,14 @@ watch(
       <button
         type="button"
         class="action-link"
-        @click="backToResults"
+        @click="returnToSelectedResult"
       >
         ← 返回搜索结果
       </button>
 
       <div class="space-y-2">
         <div class="flex flex-wrap items-center gap-2">
-          <h2 class="min-w-0 break-all text-2xl font-semibold sm:text-3xl">{{ selected.fullRepoName }}</h2>
+          <h2 ref="tagHeading" tabindex="-1" class="min-w-0 break-all text-2xl font-semibold sm:text-3xl">{{ selected.fullRepoName }}</h2>
           <span
             v-if="selected.raw.is_official"
             class="rounded-full bg-primary/12 px-2 py-0.5 text-[11px] text-primary"
@@ -402,12 +412,17 @@ watch(
         </div>
       </div>
 
-      <p v-if="tagsError" class="text-center text-destructive" aria-live="polite">{{ tagsError }}</p>
-      <div v-else-if="tagsLoading" class="space-y-3" role="status">
+      <div v-if="tagsError" class="flex flex-wrap items-center justify-center gap-2">
+        <p role="status" class="text-destructive">{{ tagsError }}</p>
+        <Button v-if="failedTagsPage !== null" variant="outline" size="sm" @click="loadTagPage(selected, failedTagsPage)">
+          重试第 {{ failedTagsPage }} 页
+        </Button>
+      </div>
+      <div v-if="tagsLoading" class="space-y-3" role="status">
         <p class="sr-only">正在读取镜像标签</p>
         <div v-for="i in 5" :key="i" class="h-14 animate-pulse rounded-xl bg-muted" />
       </div>
-      <p v-else-if="displayTags.length === 0" class="text-center text-muted-foreground">
+      <p v-else-if="displayTags.length === 0" class="text-center text-muted-foreground" v-show="!tagsError">
         没有匹配的标签
       </p>
       <div v-else class="divide-y divide-border border-y border-border">
