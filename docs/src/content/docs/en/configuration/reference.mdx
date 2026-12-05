@@ -35,7 +35,7 @@ Pulling one Docker image triggers multiple layer requests — each HTTP request 
 
 | Key | Description |
 |-----|-------------|
-| `whiteList` | Rate-limit exempt IPs (CIDR supported, single IPs auto-get `/32`) |
+| `whiteList` | Rate-limit exempt IPs (CIDR supported; a single IPv4 uses `/32`, a single IPv6 uses `/128`) |
 | `blackList` | Blocked IPs (403) |
 
 :::note
@@ -52,6 +52,8 @@ Pulling one Docker image triggers multiple layer requests — each HTTP request 
 | `enableGistAPI` | Disabled when `false`; when enabled, permits authenticated Sub-Store Gist lookup, creation, and updates. The token is sent only to `api.github.com` and does not use repository allowlists/blocklists |
 
 Wildcards supported: `owner/*`, `*/repo-name`.
+
+For Docker images, rules use the full repository path, such as `team/project/image`. Unqualified rules apply across registries; use `ghcr.io/team/project/image` to scope a rule to one registry.
 
 ## [download]
 

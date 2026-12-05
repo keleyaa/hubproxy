@@ -132,7 +132,7 @@ func handleRegistryRequest(c *gin.Context, path string) {
 		imageName = "library/" + imageName
 	}
 
-	if allowed, reason := utils.GlobalAccessController.CheckDockerAccess(imageName); !allowed {
+	if allowed, reason := utils.GlobalAccessController.CheckDockerAccess(dockerProxy.registry.Name() + "/" + imageName); !allowed {
 		fmt.Printf("Docker镜像 %s 访问被拒绝: %s\n", imageName, reason)
 		c.String(http.StatusForbidden, "镜像访问被限制")
 		return

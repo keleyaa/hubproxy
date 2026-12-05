@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"expvar"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -407,5 +408,38 @@ func TestStatusAndPrometheusOptIn(t *testing.T) {
 		if w := performRequest(router, "GET", "/metrics", ""); w.Code != 404 {
 			t.Fatalf("remote metrics status=%d", w.Code)
 		}
+	}
+}
+
+func TestInterruptedResponseIsNotACompleteDownload(t *testing.T) {
+	for _, protocol := range []string{"HTTP/1.1", "HTTP/2.0"} {
+		t.Run(protocol, func(t *testing.T) {
+			router := gin.New()
+			router.Use(recoverHTTPPanic)
+			router.GET("/partial", func(c *gin.Context) {
+				_, _ = c.Writer.WriteString("partial data")
+				c.Writer.Flush()
+				panic(http.ErrAbortHandler)
+			})
+			srv := httptest.NewUnstartedServer(router)
+			if protocol == "HTTP/2.0" {
+				srv.EnableHTTP2 = true
+				srv.StartTLS()
+			} else {
+				srv.Start()
+			}
+			defer srv.Close()
+			response, err := srv.Client().Get(srv.URL + "/partial")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer response.Body.Close()
+			if response.Proto != protocol {
+				t.Fatalf("got protocol %s", response.Proto)
+			}
+			if _, err := io.ReadAll(response.Body); err == nil {
+				t.Fatal("incomplete body reported as a successful download")
+			}
+		})
 	}
 }

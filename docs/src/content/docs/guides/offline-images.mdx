@@ -22,7 +22,7 @@ HubProxy Web 界面（`enableFrontend = true`）与 API 支持将镜像在线打
 | Quay | `quay.io/coreos/etcd:latest` |
 | GCR / K8s | `gcr.io/distroless/base`、`registry.k8s.io/pause:3.9` |
 
-未写 tag 时自动补 `:latest`；官方镜像（不含 `/` 的单段名称）会自动补齐 `library/` 命名空间。镜像需可匿名拉取。对外提供此功能时，建议用出站网络策略限制服务可访问的上游范围。
+未写 tag 时自动补 `:latest`；官方镜像（不含 `/` 的单段名称）会自动补齐 `library/` 命名空间。Docker Hub 默认可用，其他 Registry 必须在 `[registries]` 中启用。镜像需可匿名拉取。对外提供此功能时，建议用出站网络策略限制服务可访问的上游范围。
 
 ## 压缩层
 

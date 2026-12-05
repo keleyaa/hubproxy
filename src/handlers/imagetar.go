@@ -284,7 +284,7 @@ func (is *ImageStreamer) StreamImageToWriter(ctx context.Context, imageRef strin
 		options = &StreamOptions{UseCompressedLayers: true}
 	}
 
-	ref, err := name.ParseReference(imageRef)
+	ref, err := resolveOfflineReference(imageRef)
 	if err != nil {
 		return fmt.Errorf("解析镜像引用失败: %w", err)
 	}
@@ -323,15 +323,16 @@ func setDownloadHeaders(c *gin.Context, filename string, compressed bool) {
 	}
 }
 
-// writeDownloadError 仅在尚未写出响应体时返回 JSON；流已开始则只记日志，避免损坏 tar。
+// writeDownloadError 在流已经开始后中止响应，让客户端识别不完整的 tar。
 func writeDownloadError(c *gin.Context, err error, message string) {
 	if c.Request.Context().Err() != nil {
 		return
 	}
 	if c.Writer.Written() {
 		log.Printf("%s: %v", message, err)
-		return
+		panic(http.ErrAbortHandler)
 	}
+	c.Writer.Header().Del("Content-Type")
 	c.JSON(http.StatusInternalServerError, gin.H{"error": message + ": " + err.Error()})
 }
 
@@ -341,7 +342,7 @@ func (is *ImageStreamer) StreamImageToGin(ctx context.Context, imageRef string, 
 		options = &StreamOptions{UseCompressedLayers: true}
 	}
 
-	ref, err := name.ParseReference(imageRef)
+	ref, err := resolveOfflineReference(imageRef)
 	if err != nil {
 		return fmt.Errorf("解析镜像引用失败: %w", err)
 	}
@@ -405,12 +406,20 @@ func (is *ImageStreamer) streamImageLayers(ctx context.Context, img v1.Image, wr
 
 	if options.Compression {
 		gzWriter := gzip.NewWriter(writer)
-		defer func() { err = errors.Join(err, gzWriter.Close()) }()
+		defer func() {
+			if err == nil {
+				err = gzWriter.Close()
+			}
+		}()
 		finalWriter = gzWriter
 	}
 
 	tarWriter := tar.NewWriter(finalWriter)
-	defer func() { err = errors.Join(err, tarWriter.Close()) }()
+	defer func() {
+		if err == nil {
+			err = tarWriter.Close()
+		}
+	}()
 
 	configFile, err := img.ConfigFile()
 	if err != nil {
@@ -629,7 +638,7 @@ func (is *ImageStreamer) processImageForBatch(ctx context.Context, img v1.Image,
 }
 
 func (is *ImageStreamer) streamSingleImageForBatch(ctx context.Context, tarWriter *tar.Writer, imageRef string, options *StreamOptions, written map[string]bool) (map[string]interface{}, map[string]map[string]string, error) {
-	ref, err := name.ParseReference(imageRef)
+	ref, err := resolveOfflineReference(imageRef)
 	if err != nil {
 		return nil, nil, fmt.Errorf("解析镜像引用失败: %w", err)
 	}
@@ -752,6 +761,61 @@ func resolveImageRef(c *gin.Context) string {
 	return strings.TrimSpace(c.Query("image"))
 }
 
+var errOfflineRegistryNotAllowed = errors.New("镜像 Registry 未配置或已禁用")
+
+// 离线镜像与 Registry 代理共用启用名单，并只使用配置中的上游地址。
+func resolveOfflineReference(image string) (name.Reference, error) {
+	ref, err := name.ParseReference(image)
+	if err != nil {
+		return nil, err
+	}
+	registry := ref.Context().RegistryStr()
+	if registry == name.DefaultRegistry {
+		return ref, nil
+	}
+	upstreamHost := name.DefaultRegistry
+	if registry != "registry-1.docker.io" {
+		mapping, ok := registryDetector.getRegistryMapping(registry)
+		if !ok {
+			return nil, errOfflineRegistryNotAllowed
+		}
+		upstreamHost = mapping.Upstream
+	}
+	upstream := upstreamHost + "/" + ref.Context().RepositoryStr()
+	if _, ok := ref.(name.Digest); ok {
+		return name.NewDigest(upstream + "@" + ref.Identifier())
+	}
+	return name.NewTag(upstream + ":" + ref.Identifier())
+}
+
+func validateOfflineImage(c *gin.Context, image string) (name.Reference, bool) {
+	ref, err := resolveOfflineReference(image)
+	if errors.Is(err, errOfflineRegistryNotAllowed) {
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+		return nil, false
+	}
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "镜像引用格式错误: " + err.Error()})
+		return nil, false
+	}
+	if allowed, reason := utils.GlobalAccessController.CheckDockerAccess(image); !allowed {
+		c.JSON(http.StatusForbidden, gin.H{"error": reason})
+		return nil, false
+	}
+	return ref, true
+}
+
+func withImageTag(image, tag string) string {
+	if tag == "" {
+		tag = "latest"
+	}
+	last := image[strings.LastIndex(image, "/")+1:]
+	if !strings.ContainsAny(last, ":@") {
+		return image + ":" + tag
+	}
+	return image
+}
+
 // handleDirectImageDownload 处理单镜像下载
 func handleDirectImageDownload(c *gin.Context) {
 	imageRef := resolveImageRef(c)
@@ -761,21 +825,10 @@ func handleDirectImageDownload(c *gin.Context) {
 	}
 
 	platform := c.Query("platform")
-	tag := c.DefaultQuery("tag", "")
+	imageRef = withImageTag(imageRef, c.Query("tag"))
 	useCompressed := c.DefaultQuery("compressed", "true") == "true"
 
-	if tag != "" && !strings.Contains(imageRef, ":") && !strings.Contains(imageRef, "@") {
-		imageRef = imageRef + ":" + tag
-	} else if !strings.Contains(imageRef, ":") && !strings.Contains(imageRef, "@") {
-		imageRef = imageRef + ":latest"
-	}
-
-	if _, err := name.ParseReference(imageRef); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "镜像引用格式错误: " + err.Error()})
-		return
-	}
-	if allowed, reason := utils.GlobalAccessController.CheckDockerAccess(imageRef); !allowed {
-		c.JSON(http.StatusForbidden, gin.H{"error": reason})
+	if _, ok := validateOfflineImage(c, imageRef); !ok {
 		return
 	}
 
@@ -825,10 +878,6 @@ func handleDirectImageDownload(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "下载令牌与镜像不匹配"})
 		return
 	}
-	if allowed, reason := utils.GlobalAccessController.CheckDockerAccess(req.Image); !allowed {
-		c.JSON(http.StatusForbidden, gin.H{"error": reason})
-		return
-	}
 
 	options := &StreamOptions{
 		Platform:            req.Platform,
@@ -864,6 +913,12 @@ func handleSimpleBatchDownload(c *gin.Context) {
 		if len(req.Images) == 0 {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "镜像列表不能为空"})
 			return
+		}
+
+		for _, image := range req.Images {
+			if _, ok := validateOfflineImage(c, image); !ok {
+				return
+			}
 		}
 
 		options := &StreamOptions{
@@ -905,24 +960,6 @@ func handleSimpleBatchDownload(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "镜像列表不能为空"})
 		return
 	}
-	for _, imageRef := range req.Images {
-		if allowed, reason := utils.GlobalAccessController.CheckDockerAccess(imageRef); !allowed {
-			c.JSON(http.StatusForbidden, gin.H{"error": reason})
-			return
-		}
-	}
-
-	for i, imageRef := range req.Images {
-		if !strings.Contains(imageRef, ":") && !strings.Contains(imageRef, "@") {
-			req.Images[i] = imageRef + ":latest"
-		}
-	}
-	for _, imageRef := range req.Images {
-		if allowed, reason := utils.GlobalAccessController.CheckDockerAccess(imageRef); !allowed {
-			c.JSON(http.StatusForbidden, gin.H{"error": reason})
-			return
-		}
-	}
 
 	cfg := config.GetConfig()
 	if len(req.Images) > cfg.Download.MaxImages {
@@ -930,6 +967,13 @@ func handleSimpleBatchDownload(c *gin.Context) {
 			"error": fmt.Sprintf("镜像数量超过限制，最大允许: %d", cfg.Download.MaxImages),
 		})
 		return
+	}
+
+	for i, image := range req.Images {
+		req.Images[i] = withImageTag(strings.TrimSpace(image), "latest")
+		if _, ok := validateOfflineImage(c, req.Images[i]); !ok {
+			return
+		}
 	}
 
 	userID := getUserID(c)
@@ -971,19 +1015,9 @@ func handleImageInfo(c *gin.Context) {
 		return
 	}
 
-	tag := c.DefaultQuery("tag", "latest")
-
-	if !strings.Contains(imageRef, ":") && !strings.Contains(imageRef, "@") {
-		imageRef = imageRef + ":" + tag
-	}
-
-	ref, err := name.ParseReference(imageRef)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "镜像引用格式错误: " + err.Error()})
-		return
-	}
-	if allowed, reason := utils.GlobalAccessController.CheckDockerAccess(imageRef); !allowed {
-		c.JSON(http.StatusForbidden, gin.H{"error": reason})
+	imageRef = withImageTag(imageRef, c.Query("tag"))
+	ref, ok := validateOfflineImage(c, imageRef)
+	if !ok {
 		return
 	}
 
@@ -997,7 +1031,7 @@ func handleImageInfo(c *gin.Context) {
 	}
 
 	info := gin.H{
-		"name":      ref.String(),
+		"name":      imageRef,
 		"mediaType": desc.MediaType,
 		"digest":    desc.Digest.String(),
 		"size":      desc.Size,
@@ -1076,12 +1110,20 @@ func (is *ImageStreamer) StreamMultipleImages(ctx context.Context, imageRefs []s
 	var finalWriter io.Writer = writer
 	if options.Compression {
 		gzWriter := gzip.NewWriter(writer)
-		defer func() { resultErr = errors.Join(resultErr, gzWriter.Close()) }()
+		defer func() {
+			if resultErr == nil {
+				resultErr = gzWriter.Close()
+			}
+		}()
 		finalWriter = gzWriter
 	}
 
 	tarWriter := tar.NewWriter(finalWriter)
-	defer func() { resultErr = errors.Join(resultErr, tarWriter.Close()) }()
+	defer func() {
+		if resultErr == nil {
+			resultErr = tarWriter.Close()
+		}
+	}()
 
 	var allManifests []map[string]interface{}
 	written := make(map[string]bool)

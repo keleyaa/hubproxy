@@ -22,9 +22,11 @@ func downloadLimitMiddleware(limit int, idle time.Duration) gin.HandlerFunc {
 	}
 	return func(c *gin.Context) {
 		p := c.Request.URL.Path
-		transfer := (strings.HasPrefix(p, "/v2/") && strings.Contains(p, "/blobs/")) ||
-			((p == "/api/image/download" || p == "/api/image/batch") && c.Query("mode") != "prepare") || (c.FullPath() == "" && c.Request.Method == http.MethodGet && handlers.IsGitHubContentDownload(c.Request))
-		if !transfer || (c.Request.Method != http.MethodGet && c.Request.Method != http.MethodPost) {
+		transfer := c.Request.Method == http.MethodGet && ((strings.HasPrefix(p, "/v2/") && strings.Contains(p, "/blobs/")) ||
+			(p == "/api/image/download" && c.Query("mode") != "prepare") ||
+			p == "/api/image/batch" ||
+			(c.FullPath() == "" && handlers.IsGitHubContentDownload(c.Request)))
+		if !transfer {
 			c.Next()
 			return
 		}

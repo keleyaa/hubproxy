@@ -3,6 +3,8 @@ package utils
 import (
 	"strings"
 
+	"github.com/google/go-containerregistry/pkg/name"
+
 	"hubproxy/config"
 )
 
@@ -20,10 +22,12 @@ type AccessController struct {
 
 // DockerImageInfo Docker镜像信息
 type DockerImageInfo struct {
-	Namespace  string
-	Repository string
-	Tag        string
-	FullName   string
+	Registry       string
+	RepositoryPath string
+	Namespace      string
+	Repository     string
+	Tag            string
+	FullName       string
 }
 
 // GlobalAccessController 全局访问控制器实例
@@ -31,57 +35,46 @@ var GlobalAccessController = &AccessController{}
 
 // ParseDockerImage 解析Docker镜像名称
 func (ac *AccessController) ParseDockerImage(image string) DockerImageInfo {
-	image = strings.TrimPrefix(image, "docker://")
-
-	var tag string
-	if idx := strings.LastIndex(image, ":"); idx != -1 {
-		part := image[idx+1:]
-		if !strings.Contains(part, "/") {
-			tag = part
-			image = image[:idx]
-		}
+	ref, err := name.ParseReference(strings.TrimPrefix(image, "docker://"))
+	if err != nil {
+		return DockerImageInfo{}
 	}
-	if tag == "" {
-		tag = "latest"
+	return dockerImageInfo(ref)
+}
+
+func dockerImageInfo(ref name.Reference) DockerImageInfo {
+	repo := ref.Context()
+	registry := canonicalDockerRegistry(repo.RegistryStr())
+	path := repo.RepositoryStr()
+	if registry == name.DefaultRegistry && !strings.Contains(path, "/") {
+		path = "library/" + path
 	}
-
-	var namespace, repository string
-	if strings.Contains(image, "/") {
-		parts := strings.Split(image, "/")
-		if len(parts) >= 2 {
-			if strings.Contains(parts[0], ".") {
-				if len(parts) >= 3 {
-					namespace = parts[1]
-					repository = parts[2]
-				} else {
-					namespace = "library"
-					repository = parts[1]
-				}
-			} else {
-				namespace = parts[0]
-				repository = parts[1]
-			}
-		}
-	} else {
-		namespace = "library"
-		repository = image
+	namespace, repository, ok := strings.Cut(path, "/")
+	if !ok {
+		namespace, repository = "library", path
 	}
-
-	fullName := namespace + "/" + repository
-
 	return DockerImageInfo{
-		Namespace:  namespace,
-		Repository: repository,
-		Tag:        tag,
-		FullName:   fullName,
+		Registry: registry, RepositoryPath: path,
+		Namespace: namespace, Repository: repository, Tag: ref.Identifier(), FullName: namespace + "/" + repository,
+	}
+}
+
+func canonicalDockerRegistry(registry string) string {
+	switch registry {
+	case "docker.io", "registry-1.docker.io":
+		return name.DefaultRegistry
+	default:
+		return registry
 	}
 }
 
 // CheckDockerAccess 检查Docker镜像访问权限
 func (ac *AccessController) CheckDockerAccess(image string) (allowed bool, reason string) {
-	cfg := config.GetConfig()
-
 	imageInfo := ac.ParseDockerImage(image)
+	if imageInfo.Registry == "" {
+		return false, "镜像引用格式错误"
+	}
+	cfg := config.GetConfig()
 
 	if len(cfg.Access.WhiteList) > 0 {
 		if !ac.matchImageInList(imageInfo, cfg.Access.WhiteList) {
@@ -119,13 +112,21 @@ func (ac *AccessController) CheckGitHubAccess(matches []string) (allowed bool, r
 
 // matchImageInList 检查Docker镜像是否在指定列表中
 func (ac *AccessController) matchImageInList(imageInfo DockerImageInfo, list []string) bool {
-	fullName := strings.ToLower(imageInfo.FullName)
 	namespace := strings.ToLower(imageInfo.Namespace)
+	repository := strings.ToLower(imageInfo.Repository)
 
 	for _, item := range list {
 		item = strings.ToLower(strings.TrimSpace(item))
 		if item == "" {
 			continue
+		}
+
+		fullName := strings.ToLower(imageInfo.FullName)
+		if domain, path, found := strings.Cut(item, "/"); found && strings.ContainsAny(domain, ".:") {
+			if canonicalDockerRegistry(domain) != imageInfo.Registry {
+				continue
+			}
+			item, fullName = path, strings.ToLower(imageInfo.RepositoryPath)
 		}
 
 		if fullName == item {
@@ -147,11 +148,11 @@ func (ac *AccessController) matchImageInList(imageInfo DockerImageInfo, list []s
 			repoPattern := strings.TrimPrefix(item, "*/")
 			if strings.HasSuffix(repoPattern, "*") {
 				repoPrefix := strings.TrimSuffix(repoPattern, "*")
-				if strings.HasPrefix(imageInfo.Repository, repoPrefix) {
+				if strings.HasPrefix(repository, repoPrefix) {
 					return true
 				}
 			} else {
-				if strings.ToLower(imageInfo.Repository) == repoPattern {
+				if repository == repoPattern {
 					return true
 				}
 			}

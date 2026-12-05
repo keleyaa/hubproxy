@@ -22,7 +22,7 @@ Besides Docker Hub official images, enter a full registry-prefixed reference to 
 | Quay | `quay.io/coreos/etcd:latest` |
 | GCR / K8s | `gcr.io/distroless/base`, `registry.k8s.io/pause:3.9` |
 
-Missing tags default to `:latest`. Single-segment names (no `/`) get the `library/` namespace. The image must be anonymously pullable. If you expose this feature publicly, restrict upstream access with an egress network policy.
+Missing tags default to `:latest`. Single-segment names (no `/`) get the `library/` namespace. Docker Hub is available by default. Other registries must be enabled in `[registries]`. Images must be anonymously pullable. If you expose this feature publicly, restrict upstream access with an egress network policy.
 
 ## Compressed Layers
 

@@ -262,7 +262,7 @@ func proxyGitHubWithRedirect(c *gin.Context, upstreamURL string, redirectCount i
 				copyGitHubResponseHeaders(c, resp.Header)
 				c.Status(resp.StatusCode)
 				defer hit.Close()
-				_ = streamGitHubResponse(c.Writer, hit, maxSize)
+				writeGitHubBody(c, hit, maxSize, resp.Header)
 				return
 			}
 			body, finish = releaseAssetCache.Fill(body, cacheKey, meta, "")
@@ -273,7 +273,7 @@ func proxyGitHubWithRedirect(c *gin.Context, upstreamURL string, redirectCount i
 	c.Status(resp.StatusCode)
 	success := false
 	defer func() { finish(success) }()
-	success = streamGitHubResponse(c.Writer, body, maxSize) == nil && c.Request.Context().Err() == nil
+	success = writeGitHubBody(c, body, maxSize, resp.Header)
 }
 
 var errGitHubResponseTooLarge = fmt.Errorf("GitHub response exceeds configured file size")
@@ -486,7 +486,7 @@ func proxyRewrittenScript(c *gin.Context, resp *http.Response, maxSize int64) {
 	}
 	copyGitHubResponseHeaders(c, resp.Header)
 	c.Status(resp.StatusCode)
-	streamGitHubResponse(c.Writer, processedBody, maxSize)
+	writeGitHubBody(c, processedBody, maxSize, resp.Header)
 }
 
 func proxyPublicURL(c *gin.Context) string {
@@ -528,6 +528,28 @@ func copyGitHubResponseHeaders(c *gin.Context, headers http.Header) {
 			c.Writer.Header().Add(canonicalKey, value)
 		}
 	}
+}
+
+func writeGitHubBody(c *gin.Context, source io.Reader, maxSize int64, upstreamHeaders http.Header) bool {
+	err := streamGitHubResponse(c.Writer, source, maxSize)
+	if c.Request.Context().Err() != nil {
+		return false
+	}
+	if err == nil {
+		return true
+	}
+	if c.Writer.Written() {
+		panic(http.ErrAbortHandler)
+	}
+	for name := range upstreamHeaders {
+		c.Writer.Header().Del(name)
+	}
+	status := http.StatusBadGateway
+	if errors.Is(err, errGitHubResponseTooLarge) {
+		status = http.StatusRequestEntityTooLarge
+	}
+	c.String(status, "上游文件传输失败")
+	return false
 }
 
 func streamGitHubResponse(destination io.Writer, source io.Reader, maxSize int64) error {

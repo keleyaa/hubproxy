@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path"
 	"regexp"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
@@ -196,6 +197,25 @@ func registerFrontendRoutes(router *gin.Engine, enabled bool) {
 	})
 }
 
+// 让 net/http 中止已开始的响应（HTTP/1 关闭连接，HTTP/2 重置流）。
+func recoverHTTPPanic(c *gin.Context) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			if err, ok := recovered.(error); ok && err == http.ErrAbortHandler {
+				panic(http.ErrAbortHandler)
+			}
+			log.Printf("Panic 已恢复: %v\n%s", recovered, debug.Stack())
+			if c.Writer.Written() {
+				panic(http.ErrAbortHandler)
+			}
+			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{
+				"error": "Internal server error", "code": "INTERNAL_ERROR",
+			})
+		}
+	}()
+	c.Next()
+}
+
 func buildRouter(cfg *config.AppConfig) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
@@ -203,13 +223,7 @@ func buildRouter(cfg *config.AppConfig) *gin.Engine {
 	if err := utils.ConfigureTrustedProxies(router); err != nil {
 		panic(fmt.Sprintf("配置可信反向代理失败: %v", err))
 	}
-	router.Use(gin.CustomRecovery(func(c *gin.Context, recovered interface{}) {
-		log.Printf("Panic 已恢复: %v", recovered)
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "Internal server error",
-			"code":  "INTERNAL_ERROR",
-		})
-	}))
+	router.Use(recoverHTTPPanic)
 
 	router.Use(metricsMiddleware())
 	router.Use(utils.RateLimitMiddleware(globalLimiter))

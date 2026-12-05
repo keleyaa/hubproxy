@@ -35,7 +35,7 @@ Docker 拉取一个镜像会请求多个 layer，每个 HTTP 请求均消耗限�
 
 | 键 | 说明 |
 |----|------|
-| `whiteList` | 限流豁免 IP 列表（支持 CIDR，单 IP 自动补 `/32`） |
+| `whiteList` | 限流豁免 IP 列表（支持 CIDR，单 IPv4 按 `/32`、单 IPv6 按 `/128` 匹配） |
 | `blackList` | 直接拒绝访问的 IP 列表（403） |
 
 :::note
@@ -52,6 +52,8 @@ Docker 拉取一个镜像会请求多个 layer，每个 HTTP 请求均消耗限�
 | `enableGistAPI` | `false` 时关闭；开启后允许已认证的 Sub-Store Gist 查找、创建和更新。令牌仅转发给 `api.github.com`，不套用仓库黑白名单 |
 
 仓库规则支持通配符，如 `owner/*`、`*/repo-name`。
+
+Docker 镜像规则使用完整仓库路径，例如 `team/project/image`。不带域名的规则适用于所有 Registry；使用 `ghcr.io/team/project/image` 可限定 Registry。
 
 ## [download]
 

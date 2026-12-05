@@ -379,11 +379,15 @@ func TestProxyStopsUnknownLengthResponseAtFileLimit(t *testing.T) {
 	context, _ := gin.CreateTestContext(recorder)
 	context.Request = httptest.NewRequest(http.MethodGet, "/", nil)
 
+	defer func() {
+		if got := recover(); got != http.ErrAbortHandler {
+			t.Fatalf("abort signal = %v", got)
+		}
+		if recorder.Body.Len() > 4 {
+			t.Fatalf("proxied %d bytes with a 4-byte file limit", recorder.Body.Len())
+		}
+	}()
 	ProxyGitHubRequest(context, "https://github.com/owner/repo/releases/download/v1/file.bin")
-
-	if recorder.Body.Len() > 4 {
-		t.Fatalf("proxied %d bytes with a 4-byte file limit", recorder.Body.Len())
-	}
 }
 
 func TestProxyRejectsOversizedContentRange(t *testing.T) {

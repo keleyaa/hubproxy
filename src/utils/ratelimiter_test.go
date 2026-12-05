@@ -157,3 +157,19 @@ func TestClientIPTrustsConfiguredProxy(t *testing.T) {
 		t.Fatalf("ClientIP() = %q, want forwarded client address", got)
 	}
 }
+
+func TestParseIPListUsesHostMaskForBareAddresses(t *testing.T) {
+	items := parseIPList([]string{"192.0.2.10", "2001:db8::10", "2001:db8:1::/64"}, "测试名单")
+	if len(items) != 3 {
+		t.Fatalf("本地测试名单长度 = %d", len(items))
+	}
+	for addr, want := range map[string]bool{
+		"192.0.2.10": true, "192.0.2.11": false,
+		"2001:db8::10": true, "2001:db8::11": false,
+		"2001:db8:1::abcd": true, "2001:db8:2::abcd": false,
+	} {
+		if got := isIPInCIDRList(addr, items); got != want {
+			t.Errorf("%s: got %v, want %v", addr, got, want)
+		}
+	}
+}

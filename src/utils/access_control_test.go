@@ -21,6 +21,7 @@ func TestParseDockerImage(t *testing.T) {
 		{"tagged", "redis:7", "library", "redis", "7", "library/redis"},
 		{"namespaced", "user/app:v1", "user", "app", "v1", "user/app"},
 		{"registry", "ghcr.io/user/app:v2", "user", "app", "v2", "user/app"},
+		{"nested", "registry.example:5443/org/team/app:v2", "org", "team/app", "v2", "org/team/app"},
 	}
 
 	for _, tt := range tests {
@@ -82,5 +83,25 @@ blackList = ["allowed/blocked"]
 	}
 	if allowed, _ := GlobalAccessController.CheckGitHubAccess([]string{"other", "repo"}); allowed {
 		t.Fatal("repo outside whitelist allowed")
+	}
+}
+
+func TestRegistryQualifiedAccessRules(t *testing.T) {
+	controller := GlobalAccessController
+	for _, tc := range []struct {
+		image string
+		rule  string
+		want  bool
+	}{
+		{"a.example/org/team/app:v2", "org/team/app", true},
+		{"a.example/org/team/app:v2", "a.example/org/team/app", true},
+		{"b.example/org/team/app:v2", "a.example/org/team/app", false},
+		{"a.example/org/team/other:v2", "a.example/org/team/app", false},
+		{"registry-1.docker.io/alpine:3", "docker.io/library/alpine", true},
+	} {
+		got := controller.matchImageInList(controller.ParseDockerImage(tc.image), []string{tc.rule})
+		if got != tc.want {
+			t.Errorf("%q with %q = %v, want %v", tc.image, tc.rule, got, tc.want)
+		}
 	}
 }
