@@ -62,7 +62,7 @@ HubProxy 是完全自托管的代理服务，数据与带宽由你自己控制�
 <details>
 <summary>Docker 日志占用磁盘过大？</summary>
 
-`docker run` 默认日志约 20MB。若使用 [Docker Compose](/deployment/docker/)，已在 compose 文件中配置 `200m × 3` 日志轮转；也可自行在 compose 中调整 `logging.options`。
+`docker run` 的日志轮转取决于驱动和 Docker daemon 的配置。若使用 [Docker Compose](/deployment/docker/)，已在 compose 文件中配置 `200m × 3` 日志轮转；也可自行在 compose 中调整 `logging.options`。
 
 </details>
 
@@ -71,7 +71,7 @@ HubProxy 是完全自托管的代理服务，数据与带宽由你自己控制�
 
 **GitHub / Hugging Face 文件下载：支持。** 代理会透传 `Range` 请求头并将上游 206 响应原样返回，`wget -c`、多线程 Range 分片均可使用（`.sh` / `.ps1` 脚本改写除外）。
 
-**Docker 镜像拉取：不支持 layer 内 Range。** blob 整层转发，但客户端可重试失败 layer 或并行拉取不同 layer。
+**Docker 镜像拉取：仅磁盘缓存命中时支持层内 Range。** blob 整层转发，但客户端可重试失败 layer 或并行拉取不同 layer。
 
 **离线 tar API：不支持**断点续传。详见 [传输特性](/guides/capabilities/)。
 

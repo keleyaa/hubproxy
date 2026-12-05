@@ -1,12 +1,12 @@
 # HubProxy 文档站
 
-基于 [Astro Starlight](https://starlight.astro.build/)，默认中文，英文位于 `/en/`。
+基于 [Astro Starlight](https://starlight.astro.build/)，默认中文，英文位于 `/en/`。需要 Node.js 24+。
 
 ## 本地开发
 
 ```bash
 cd docs
-npm install
+npm ci
 npm run dev
 ```
 

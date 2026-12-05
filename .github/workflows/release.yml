@@ -19,7 +19,7 @@ jobs:
       
     steps:
       - name: 检出代码
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           
@@ -53,7 +53,11 @@ jobs:
             exit 1
           fi
           VERSION="v${VERSION#v}"
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          if [[ ! "$VERSION" =~ ^v[0-9][A-Za-z0-9._-]*$ || ${#VERSION} -gt 128 ]]; then
+            echo "::error::版本号不是有效的发布版本标签（例如 v1.0.0）"
+            exit 1
+          fi
+          printf 'version=%s\n' "$VERSION" >> "$GITHUB_OUTPUT"
           echo "版本号: $VERSION"
           
       - name: 生成变更日志
@@ -63,16 +67,17 @@ jobs:
           PREV_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
           
           if [ -n "$PREV_TAG" ]; then
-            echo "changelog<<EOF" >> $GITHUB_OUTPUT
-            echo "## 更新内容" >> $GITHUB_OUTPUT
-            echo "" >> $GITHUB_OUTPUT
-            git log --pretty=format:"- %s" $PREV_TAG..HEAD >> $GITHUB_OUTPUT
-            echo "" >> $GITHUB_OUTPUT
-            echo "EOF" >> $GITHUB_OUTPUT
+            {
+              echo "changelog<<EOF"
+              echo "## 更新内容"
+              echo
+              git log --pretty=format:"- %s" "${PREV_TAG}..HEAD" --
+              printf '\nEOF\n'
+            } >> "$GITHUB_OUTPUT"
           else
-            echo "changelog=## 首次发布" >> $GITHUB_OUTPUT
+            echo "changelog=## 首次发布" >> "$GITHUB_OUTPUT"
           fi
-          
+
       - name: 创建构建目录
         run: |
           mkdir -p build/hubproxy
@@ -86,9 +91,10 @@ jobs:
         run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.46.3
 
       - name: 编译二进制文件
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           cd src
-          VERSION=${{ steps.version.outputs.version }}
           
           # Linux AMD64
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w -X main.Version=${VERSION}" -o ../build/hubproxy/hubproxy-linux-amd64 .
@@ -122,12 +128,13 @@ jobs:
           tar -czf hubproxy-linux-arm64.tar.gz -C linux-arm64 hubproxy
           
           # 列出生成的文件
-          ls -la *.tar.gz
+          ls -la ./*.tar.gz
 
       - name: 创建Linux发行版安装包
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           mkdir -p build/packages
-          VERSION="${{ steps.version.outputs.version }}"
           NFPM_VERSION="${VERSION#v}"
 
           package() {
@@ -145,7 +152,7 @@ jobs:
             mkdir -p build/package-root
             cp "${binary}" build/package-root/hubproxy
             NFPM_ARCH="${nfpm_arch}" NFPM_VERSION="${NFPM_VERSION}" nfpm package --config "${config}" --packager "${packager}" --target "${temp_dir}/"
-            mv "${temp_dir}"/*.${packager} "${target}"
+            mv "${temp_dir}"/*."${packager}" "${target}"
             rm -rf "${temp_dir}"
             rm -rf build/package-root
           }

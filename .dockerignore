@@ -6,3 +6,12 @@ web/dist
 src/dist
 *.log
 .DS_Store
+.claude
+assets
+cache
+build
+**/.env
+**/.env.*
+web/.tmp
+web/src/pages/address-preview
+web/src/pages/visual-preview

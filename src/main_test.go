@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/xml"
 	"expvar"
 	"net/http"
 	"net/http/httptest"
@@ -250,15 +251,22 @@ func TestFrontendLogoServesSVGWhenEnabled(t *testing.T) {
 enableFrontend = true
 `)
 
-	w := performRequest(router, http.MethodGet, "/hubproxy-logo.svg?v=2", "")
+	w := performRequest(router, http.MethodGet, "/hubproxy-logo.svg?v=4", "")
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body=%s", w.Code, w.Body.String())
 	}
 	if got := w.Header().Get("Content-Type"); !strings.HasPrefix(got, "image/svg+xml") {
 		t.Fatalf("content-type = %q, want image/svg+xml", got)
 	}
-	if !strings.Contains(w.Body.String(), "hubproxy-logo-title") {
-		t.Fatalf("logo SVG title missing: %s", w.Body.String())
+	var logo struct {
+		XMLName xml.Name `xml:"http://www.w3.org/2000/svg svg"`
+		Title   string   `xml:"title"`
+	}
+	if err := xml.Unmarshal(w.Body.Bytes(), &logo); err != nil {
+		t.Fatalf("parse logo SVG: %v", err)
+	}
+	if got := strings.TrimSpace(logo.Title); got != "HubProxy" {
+		t.Fatalf("logo SVG title = %q, want HubProxy", got)
 	}
 }
 

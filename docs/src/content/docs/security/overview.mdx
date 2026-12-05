@@ -12,13 +12,15 @@ HubProxy 作为开放代理服务，部署不当可能带来滥用风险。遵�
 | IP 限流 | 按真实客户端 IP 限制请求频率（IPv6 按 `/64`） |
 | IP 黑白名单 | `[security]` 控制限流豁免与封禁 |
 | 仓库访问控制 | `[access]` 限制可代理的镜像、GitHub 仓库与 Hugging Face 资源 |
-| 可信代理 | 仅信任来自私网/本机的转发头，防止 IP 伪造 |
+| 可信代理 | 仅信任来自 `[server].trustedProxies` 中代理的转发头，默认仅回环地址 |
 | 文件大小限制 | `[server].fileSize` 防止超大文件滥用 |
 | 离线下载 Token | 一次性 token，绑定 IP 与 User-Agent，2 分钟过期 |
 
 ## 未内置的能力
 
-HubProxy **没有**管理后台登录、Basic Auth、API Key 或 Prometheus 指标端点。Web 界面为公开 SPA，安全依赖网络层与配置策略。
+HubProxy **没有**管理后台登录、Basic Auth 或 API Key。Web 界面不提供身份验证，需由网络隔离或反代访问策略保护。
+
+`/debug/vars` 只接受直连回环地址；`/metrics` 也只接受直连回环地址，需显式启用 `[server].enablePrometheus`。不要在公网反代上转发这两个路径。
 
 ## 主要风险
 

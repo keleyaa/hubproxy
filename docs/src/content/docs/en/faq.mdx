@@ -62,7 +62,7 @@ Visit `https://example.com/ready` — a healthy response includes `ready`, `serv
 <details>
 <summary>Docker logs consuming too much disk?</summary>
 
-`docker run` defaults to ~20MB logs. [Docker Compose](/en/deployment/docker/) preconfigures `200m × 3` rotation; adjust `logging.options` in compose as needed.
+With `docker run`, log rotation depends on the logging driver and daemon settings. [Docker Compose](/en/deployment/docker/) preconfigures `200m × 3` rotation; adjust `logging.options` in compose as needed.
 
 </details>
 
@@ -71,7 +71,7 @@ Visit `https://example.com/ready` — a healthy response includes `ready`, `serv
 
 **GitHub / Hugging Face file downloads: yes.** The proxy forwards `Range` headers and passes through upstream 206 responses — `wget -c` and multi-threaded Range downloads work (except `.sh` / `.ps1` script rewriting).
 
-**Docker pulls: no in-layer Range.** Blobs are streamed whole; clients retry failed layers or pull layers in parallel.
+**Docker pulls: in-layer Range is supported only for disk-cache hits.** Blobs are streamed whole; clients retry failed layers or pull layers in parallel.
 
 **Offline tar API: no** resume. See [Transfer Capabilities](/en/guides/capabilities/).
 

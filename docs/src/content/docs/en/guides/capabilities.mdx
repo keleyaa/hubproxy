@@ -17,11 +17,11 @@ HubProxy fetches manifests and blobs via go-containerregistry, then returns them
 | containerd `ns` param | ✅ | Matches enabled `[registries]` entries |
 | Registry auth realm rewrite | ❌ | Public/anonymous pulls are handled upstream; private authenticated images are unsupported |
 | Blob `HEAD` | ✅ | Returns metadata without streaming the layer body |
-| HTTP Range / in-layer resume | ❌ | Blob Range requests return `416` instead of silently returning a full layer |
+| HTTP Range / in-layer resume | Conditional | Supported for disk-cache hits only. A miss returns `416` |
 | Tag pagination | ✅ | `n` / `last` response pagination |
 
 :::note
-Each layer costs at least one blob request against rate limits. No Range inside a layer, but clients may pull **different layers** in parallel.
+Each layer costs at least one blob request against rate limits. Clients may pull **different layers** in parallel even without disk caching.
 :::
 
 ## GitHub / Hugging Face Downloads

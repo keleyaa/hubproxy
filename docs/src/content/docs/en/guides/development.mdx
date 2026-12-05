@@ -42,6 +42,8 @@ Register in `buildRouter()` in `src/main.go`.
 
 ## Local dev
 
+Use Node.js 24+ and the Go toolchain declared in `src/go.mod`.
+
 Build the embedded frontend before running or testing the Go application:
 
 ```bash
@@ -76,7 +78,7 @@ docker buildx build --platform linux/amd64,linux/arm64 \
 | Stage | Image | Role |
 |-------|-------|------|
 | frontend | node:24-alpine | Vue build |
-| builder | golang:1.26-alpine | Go + UPX |
+| builder | golang:1.26-alpine | Go binary compilation |
 | final | alpine | Runtime |
 
 ```bash

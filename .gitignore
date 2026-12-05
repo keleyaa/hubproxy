@@ -29,3 +29,13 @@ docs/.astro/
 
 # Logs
 *.log
+
+# Local tooling, UI prototypes, and self-hosted deployment state
+/.claude/
+/web/src/pages/address-preview/
+/web/src/pages/visual-preview/
+/cache/
+.env
+.env.*
+!.env.example
+!.env.*.example

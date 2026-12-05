@@ -17,11 +17,11 @@ HubProxy 通过 go-containerregistry 向上游拉取 manifest 与 blob，再以 
 | containerd `ns` 参数 | ✅ | 识别已启用的 `[registries]` 条目 |
 | Registry 认证 realm 改写 | ❌ | 上游处理公开/匿名拉取；不支持私有认证镜像 |
 | Blob `HEAD` | ✅ | 返回元信息，不流式读取 layer body |
-| HTTP Range / layer 内续传 | ❌ | blob Range 请求返回 `416`，而非悄悄返回完整 layer |
+| HTTP Range / layer 内续传 | 有条件 | 仅已命中磁盘缓存的 Blob 支持 Range，未命中时返回 `416` |
 | Tag 分页 | ✅ | 支持 `n` / `last` 响应分页 |
 
 :::note
-每个 layer 对应至少一次 blob 请求，均计入 IP 限流。HubProxy 对 blob **不做** Range 分片，但客户端可并行拉取**不同 layer**（多连接）。
+每个 layer 对应至少一次 blob 请求，均计入 IP 限流。不启用磁盘缓存时，客户端仍可并行拉取**不同层**。
 :::
 
 ### 与标准 Registry 的差异

@@ -22,7 +22,7 @@ Besides Docker Hub official images, enter a full registry-prefixed reference to 
 | Quay | `quay.io/coreos/etcd:latest` |
 | GCR / K8s | `gcr.io/distroless/base`, `registry.k8s.io/pause:3.9` |
 
-Missing tags default to `:latest`. Single-segment names (no `/`) get the `library/` namespace. The registry must be enabled in `[registries]` and the image must be anonymously pullable.
+Missing tags default to `:latest`. Single-segment names (no `/`) get the `library/` namespace. The image must be anonymously pullable. If you expose this feature publicly, restrict upstream access with an egress network policy.
 
 ## Compressed Layers
 
@@ -103,6 +103,6 @@ maxImages = 10
 
 ## Notes
 
-- Large images take longer; streamed downloads must restart if interrupted
+- Large images take longer. Request a new download after an interruption. Successful transfers include a `Content-Digest` trailer if the client and reverse proxy preserve it
 - Subject to `[access]` lists and IP rate limiting
-- Frontend static routes and metadata (`/`, `/images`, `/search`, `/assets/*`, `/favicon.ico`, `/hubproxy-logo.svg`, `/robots.txt`, `/llms.txt`) plus `/ready` are exempt from rate limiting; API and proxy requests remain subject to it
+- Frontend static routes and metadata (`/`, `/images`, `/search`, `/releases`, `/status`, `/assets/*`, `/favicon.ico`, `/hubproxy-logo.svg`, `/robots.txt`, `/llms.txt`) plus `/ready` are exempt from rate limiting; API and proxy requests remain subject to it

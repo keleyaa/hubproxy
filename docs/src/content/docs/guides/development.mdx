@@ -42,6 +42,8 @@ var githubExps = []*regexp.Regexp{
 
 ## 本地开发
 
+使用 Node.js 24+ 以及 `src/go.mod` 声明的 Go 工具链。
+
 运行或测试 Go 应用前，需先构建被嵌入的前端：
 
 ```bash
@@ -76,7 +78,7 @@ docker buildx build --platform linux/amd64,linux/arm64 \
 | 阶段 | 镜像 | 作用 |
 |------|------|------|
 | frontend | node:24-alpine | 构建 Vue |
-| builder | golang:1.26-alpine | 编译 + UPX |
+| builder | golang:1.26-alpine | 编译 Go 二进制 |
 | final | alpine | 运行时 |
 
 ```bash

@@ -8,7 +8,7 @@ description: Deploy HubProxy with Docker and Docker Compose.
 ```bash
 docker run -d \
   --name hubproxy \
-  -p 5000:5000 \
+  -p 127.0.0.1:5000:5000 \
   --restart always \
   -v ./src/config.toml:/app/config.toml:ro \
   ghcr.io/keleyaa/hubproxy
@@ -16,7 +16,7 @@ docker run -d \
 
 ## Docker Compose
 
-The repository includes `docker-compose.yml`:
+Run from the repository root, where `docker-compose.yml` is located:
 
 ```bash
 docker compose up -d
@@ -25,7 +25,7 @@ docker compose up -d
 Mounts `./src/config.toml` to `/app/config.toml`. Log rotation (`200m × 3`) is preconfigured in Compose, so there is no need to duplicate it in `docker run`.
 
 :::caution
-In production, avoid mapping port 5000 directly to the public internet. Let a Caddy/Nginx container reach HubProxy on the internal network instead.
+Compose's default `5000:5000` binding publishes the port on all host addresses. For a host-side proxy, bind `127.0.0.1:5000:5000`. If your reverse proxy shares the Docker network, remove the `ports` mapping and proxy to `hubproxy:5000`.
 :::
 
 ## With Reverse Proxy
@@ -36,6 +36,22 @@ Typical Compose layout:
 caddy:    exposes 443, proxies to hubproxy:5000
 hubproxy: internal 5000 only, not mapped to host public interface
 ```
+
+## Optional Disk Cache
+
+Create a dedicated directory such as `./cache` and make it writable by the container's UID 10001. Add `./cache:/var/cache/hubproxy` to the existing Compose `volumes` list; keep `read_only: true` for the rest of the container filesystem.
+
+```toml
+[artifactCache]
+dir = "/var/cache/hubproxy"
+dockerBlobs = true
+githubReleases = false
+maxBytes = 2147483648
+maxObjectBytes = 268435456
+ttl = "24h"
+```
+
+Use a separate cache directory per instance. Startup validates existing cache files; the cost depends on disk speed and cache size. See the [configuration reference](/en/configuration/reference/).
 
 ## Health Check
 
@@ -54,4 +70,4 @@ When using Compose, `docker-compose.yml` configures:
 | `max-size=200m` | Max size per log file |
 | `max-file=3` | Keep 3 files (~600MB total) |
 
-Without options, `docker run` defaults to ~20MB per log file.
+For `docker run`, rotation depends on the logging driver and daemon configuration. The `json-file` driver has no size limit unless one is configured.
